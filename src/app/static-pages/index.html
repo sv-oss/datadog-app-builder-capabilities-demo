@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>Certs Vic</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:400,700&display=swap">
+  <style>
+    body {
+      font-family: 'Roboto', Arial, sans-serif;
+      background: #f7f8fa;
+      margin: 0;
+      color: #222;
+    }
+    header {
+      background: #0052a5;
+      color: #fff;
+      padding: 1.5rem 0 1rem 0;
+      text-align: center;
+      border-bottom: 4px solid #ffd600;
+    }
+    header img {
+      height: 48px;
+      vertical-align: middle;
+      margin-right: 1rem;
+    }
+    nav {
+      margin: 1rem 0;
+      text-align: center;
+    }
+    nav a {
+      color: #0052a5;
+      text-decoration: none;
+      margin: 0 1.5rem;
+      font-weight: 700;
+      font-size: 1.1rem;
+    }
+    nav a:hover {
+      text-decoration: underline;
+    }
+    .hero {
+      background: #e3f2fd;
+      padding: 2.5rem 1rem 2rem 1rem;
+      text-align: center;
+    }
+    .hero h1 {
+      font-size: 2.5rem;
+      margin-bottom: 0.5rem;
+      color: #0052a5;
+    }
+    .hero p {
+      font-size: 1.25rem;
+      margin-bottom: 1.5rem;
+      color: #333;
+    }
+    .cta-btn {
+      background: #ffd600;
+      color: #0052a5;
+      border: none;
+      padding: 0.9rem 2.2rem;
+      font-size: 1.1rem;
+      font-weight: 700;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .cta-btn:hover {
+      background: #ffe066;
+    }
+    .highlights {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 2rem;
+      margin: 2.5rem 0;
+    }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+      width: 320px;
+      padding: 1.5rem 1.2rem;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .card img {
+      width: 56px;
+      height: 56px;
+      margin-bottom: 1rem;
+    }
+    .card h2 {
+      font-size: 1.3rem;
+      color: #0052a5;
+      margin: 0 0 0.5rem 0;
+    }
+    .card p {
+      color: #444;
+      margin: 0 0 1rem 0;
+      font-size: 1rem;
+    }
+    .card a {
+      color: #0052a5;
+      font-weight: 700;
+      text-decoration: none;
+      margin-top: auto;
+    }
+    .card a:hover {
+      text-decoration: underline;
+    }
+    footer {
+      background: #222;
+      color: #fff;
+      text-align: center;
+      padding: 2rem 1rem 1rem 1rem;
+      margin-top: 3rem;
+      font-size: 0.95rem;
+    }
+    @media (max-width: 900px) {
+      .highlights {
+        flex-direction: column;
+        align-items: center;
+      }
+      .card {
+        width: 90%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <span style="font-size:2rem;font-weight:700;vertical-align:middle;">Certs Vic</span>
+  </header>
+  <nav aria-label="Main navigation">
+    <a href="#">Home</a>
+    <a href="#">My Certifications</a>
+    <a href="#">Order Prints</a>
+    <a href="#">Support</a>
+  </nav>
+  <main>
+    <section class="hero">
+      <h1>Get Certified. Show Your Skills.</h1>
+      <p>
+        Certs Vic helps you record your learning milestones and order official printed certificates—delivered to your door.
+      </p>
+      <button class="cta-btn" onclick="window.location.href='#'">Register Certifications</button>
+    </section>
+    <section class="highlights" aria-label="Highlights">
+      <div class="card">
+        <h2>Digital Certifications</h2>
+        <p>
+          Register your qualifications and receive digital certificates you can share or add to your digital wallet.
+        </p>
+        <a href="#">View Certifications</a>
+      </div>
+      <div class="card">
+        <h2>Order Printed Certificates</h2>
+        <p>
+          Proud of your achievement? Order a high-quality print of your certificate, delivered securely.
+        </p>
+        <a href="#">Order Prints</a>
+      </div>
+      <div class="card">
+        <h2>Support & Verification</h2>
+        <p>
+          Need help or want to verify a certificate? Our support team is here for you.
+        </p>
+        <a href="#">Contact Support</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div>
+      <a href="#" style="color:#ffd600;text-decoration:none;">Accessibility</a> |
+      <a href="#" style="color:#ffd600;text-decoration:none;">Privacy & Security</a> |
+      <a href="#" style="color:#ffd600;text-decoration:none;">Terms of Use</a>
+    </div>
+    <div style="margin-top:1rem;">
+      This is not a real website. It is a static page created for demonstration purposes only.
+    </div>
+  </footer>
+</body>
+</html>

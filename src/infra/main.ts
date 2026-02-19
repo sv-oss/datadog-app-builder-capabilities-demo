@@ -6,7 +6,7 @@ import { DatadogIcpDemoAppStack } from './stack';
 const nonProdEnvironment = {
   // Replace this with the correct AWS account for your project
   account: ServiceVicOrganization.SERVICEVICTORIA_TURBOENCABULATOR_NONPRODUCTION,
-  region: 'ap-southeast-2',
+  region: 'us-east-1',
 };
 
 const service = 'datadog-icp-demo-app';
@@ -15,7 +15,10 @@ const app = new App();
 
 // Create DNS stack first to ensure the hosted zone is available for the app stack
 const dnsStack = new DnsStack(app, 'datadog-icp-demo-dns-nonprod', {
-  env: nonProdEnvironment,
+  env: {
+    account: ServiceVicOrganization.SERVICEVICTORIA_TURBOENCABULATOR_NONPRODUCTION,
+    region: 'ap-southeast-2',
+  },
   service: service,
   svEnv: ServiceVicEnv.PLATFORM_NONPROD,
   domainName: 'icpdemo.service.vic.gov.au',
