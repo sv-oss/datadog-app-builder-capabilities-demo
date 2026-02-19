@@ -60,6 +60,10 @@
       "type": "build"
     },
     {
+      "name": "html-minifier-next",
+      "type": "build"
+    },
+    {
       "name": "jest",
       "type": "build"
     },

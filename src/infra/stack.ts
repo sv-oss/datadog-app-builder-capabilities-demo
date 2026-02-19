@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { DatadogFirehose, DatadogWorkflowConnection, VersionedStack, VersionedStackProps } from '@service-victoria/platform-cdk';
 import * as cdk from 'aws-cdk-lib';
@@ -62,6 +63,22 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
       autoDeleteObjects: true,
     });
 
+    // Minify the signposting HTML using a local bundling step with html-minifier-next to avoid exceeding 4KB limit for WAF custom response bodies.
+    const signpostAsset = new cdk.AssetStaging(this, 'SignpostAsset', {
+      sourcePath: 'src/app/signposting',
+      bundling: {
+        image: cdk.DockerImage.fromRegistry('node:24-alpine'),
+        local: {
+          tryBundle(outputDir: string, _options: cdk.BundlingOptions): boolean {
+            console.log(outputDir);
+            // Just copy the file to the output directory since we don't actually need to bundle it
+            spawnSync('npx', ['-y', 'html-minifier-next', '--preset', 'comprehensive', '-I', 'src/app/signposting', '-O', outputDir]);
+            return true;
+          },
+        },
+      },
+    });
+
     const signpostRuleGroup = new cdk.aws_wafv2.CfnRuleGroup(this, 'SignpostRuleGroup', {
       description: 'Rule group to block requests to signposted paths',
       capacity: 120, // This allows for 20 rules in the group
@@ -74,7 +91,7 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
       name: `${this.stackName}-SignpostRuleGroup`,
       customResponseBodies: {
         signpost: {
-          content: readFileSync('src/app/signposting/signposting.html', 'utf-8'),
+          content: readFileSync(`${signpostAsset.absoluteStagedPath}/signposting.html`, 'utf8'),
           contentType: 'TEXT_HTML',
         },
       },

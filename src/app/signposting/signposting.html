@@ -58,9 +58,9 @@
 <body>
   <div class="container" role="alert" aria-live="polite">
     <div class="icon" aria-hidden="true">🛠️</div>
-    <h1>Scheduled Maintenance</h1>
+    <h1 id="title">Scheduled Maintenance</h1>
     <div class="message">
-      Certs Vic is currently undergoing scheduled maintenance.<br>
+      <span id="maintenance-message">Certs Vic is currently undergoing scheduled maintenance.</span><br>
       <span id="end-time-message">We'll be back online shortly.</span>
     </div>
   </div>
@@ -75,8 +75,7 @@
     </div>
   </footer>
   <script>
-    // Parse server-timing header for end timestamp
-    function getMaintenanceEndTime() {
+    function getServerTimingDesc(name) {
       try {
         if (window.performance && performance.getEntriesByType) { // avoid error in Safari 10, IE9- and other old browsers
           let navTiming = performance.getEntriesByType('navigation')
@@ -84,29 +83,56 @@
             let serverTiming = navTiming[0].serverTiming
             if (serverTiming && serverTiming.length > 0) {
               for (let entry of serverTiming) {
-                console.log(`${entry.name} = ${entry.description}`)
-                if (entry.name === 'end') {
-                  const ts = parseInt(entry.description, 10);
-                  if (!isNaN(ts)) {
-                    const date = new Date(ts * 1000);
-                    document.getElementById('end-time-message').innerHTML =
-                      'Expected maintenance end: <span class="time">' +
-                      date.toLocaleString(undefined, {dateStyle: 'full', timeStyle: 'short'}) +
-                      '</span>';
-                    return;
-                  }
+                if (entry.name === name) {
+                  return entry.description;
                 }
               }
             }
           }
         }
-        // Fallback message if header is not present or cannot be parsed
-        document.getElementById('end-time-message').textContent = "We'll be back online shortly.";
-      } catch {
-        document.getElementById('end-time-message').textContent = "We'll be back online shortly.";
+        console.warn(`No server-timing header found for ${name}`);
+      } catch (e) {
+        console.error(`Error while fetching server-timing header for ${name}:`, e);
+        throw e;
       }
     }
-    getMaintenanceEndTime();
+
+    function setTitle() {
+      const title = getServerTimingDesc('maintenance-title');
+      if (title) {
+        document.getElementById('title').textContent = title;
+      }
+    }
+
+    function setMaintenanceMessage() {
+      const message = getServerTimingDesc('maintenance-message');
+      if (message) {
+        document.getElementById('maintenance-message').textContent = message;
+      }
+    }
+
+    // Parse server-timing header for end timestamp
+    function setMaintenanceEndTime() {
+      try {
+        const endTimestamp = getServerTimingDesc('maintenance-end');
+        const ts = Number.parseInt(endTimestamp, 10);
+        if (!Number.isNaN(ts)) {
+          const date = new Date(ts * 1000);
+          document.getElementById('end-time-message').innerHTML =
+            'Expected maintenance end: <span class="time">' +
+            date.toLocaleString(undefined, {dateStyle: 'full', timeStyle: 'short'}) +
+            '</span>';
+          return;
+        }
+        console.warn('No server-timing header found for maintenance end time');
+      } catch (e) {
+        console.error('Could not parse server-timing header for maintenance end time:', e);
+      }
+    }
+
+    setTitle();
+    setMaintenanceMessage();
+    setMaintenanceEndTime();
   </script>
 </body>
 </html>

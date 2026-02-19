@@ -2,4 +2,4 @@
 
 schema-version: v2.2
 dd-service: datadog-icp-demo-app
-team: DatadogTeam.PLACEHOLDER__REPLACE_ME
+team: team-platform-engineering
