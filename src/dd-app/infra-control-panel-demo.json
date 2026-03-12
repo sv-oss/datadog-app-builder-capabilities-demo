@@ -1,0 +1,3086 @@
+{
+  "queries": [
+    {
+      "id": "465c71d0-8e85-474d-9e78-c8b157629fee",
+      "name": "getEnvironments",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": false,
+        "outputs": "${((outputs) => {return outputs.items?.map(i => ({\n    label: i.tags.env,\n    value: i.connectionId,\n})) ?? []})(self.rawOutputs)}",
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.listDatastoreItems",
+          "inputs": {
+            "datastoreId": "e156a1e8-35cd-443d-8222-754019a53a4b",
+            "query": "groups:icp-demo"
+          }
+        }
+      }
+    },
+    {
+      "id": "bba18262-ec95-4ba7-a861-3e8a996e4a82",
+      "name": "getConnectionMetadata",
+      "type": "action",
+      "properties": {
+        "condition": "${!!connectionId?.value}",
+        "debounceInMs": "500",
+        "onlyTriggerManually": true,
+        "outputs": "${((outputs) => {// Use `outputs` to reference the action's unformatted output.\n\n// TODO: Apply transformations to the raw action output\n\nreturn {\n    ...outputs.item ?? {},\n    env: outputs.item?.tags?.env,\n}})(self.rawOutputs)}",
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.getDatastoreItem",
+          "inputs": {
+            "datastoreId": "e156a1e8-35cd-443d-8222-754019a53a4b",
+            "key": "${connectionId.value}"
+          }
+        }
+      },
+      "events": [
+        {
+          "name": "executionSuccess",
+          "type": "setStateVariableValue",
+          "value": "${getConnectionMetadata?.outputs}",
+          "variableName": "connectionMetadata"
+        },
+        {
+          "name": "executionSuccess",
+          "queryName": "listBulkReindexExecutions",
+          "type": "triggerQuery"
+        },
+        {
+          "name": "executionFinished",
+          "queryName": "listSignposts",
+          "type": "triggerQuery"
+        }
+      ]
+    },
+    {
+      "id": "1e967a73-6834-4a3a-8219-107b2c4d6d17",
+      "name": "hasConnection",
+      "type": "function",
+      "properties": {
+        "definition": "${(() => {return !getConnectionMetadata?.isLoading && !!connectionMetadata?.value?.env && connectionMetadata?.value?.connectionId === selectEnvironment?.value;})}"
+      }
+    },
+    {
+      "id": "2100de47-805a-437c-ba18-14a6dda13520",
+      "name": "executeBulkReindex",
+      "type": "action",
+      "properties": {
+        "condition": "${!!connectionMetadata?.value?.stackFeatures?.bulkReindex?.stateMachineArn}",
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "connectionGroup": {
+            "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+            "tags": [
+              "env:${connectionMetadata?.value?.env}"
+            ]
+          },
+          "fqn": "com.datadoghq.aws.stepfunctions.startExecution",
+          "inputs": {
+            "input": "${bulkReindexParams.value}",
+            "region": "${connectionMetadata?.value?.region}",
+            "stateMachineArn": "${connectionMetadata?.value?.stackFeatures?.bulkReindex?.stateMachineArn}"
+          }
+        }
+      },
+      "events": [
+        {
+          "name": "executionFinished",
+          "queryName": "listBulkReindexExecutions",
+          "type": "triggerQuery"
+        }
+      ]
+    },
+    {
+      "id": "fedd6a19-fa84-4639-8fe5-d3f42e917d89",
+      "name": "connectionMetadata",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${undefined}"
+      }
+    },
+    {
+      "id": "5cd40ccd-c29e-4c59-a1ac-1a74c1dae23a",
+      "name": "listBulkReindexExecutions",
+      "type": "action",
+      "properties": {
+        "condition": "${!!connectionMetadata?.value?.stackFeatures?.bulkReindex?.stateMachineArn}",
+        "debounceInMs": "0",
+        "onlyTriggerManually": true,
+        "outputs": "${((outputs) => {function formatDuration(seconds) {\n  const hrs = Math.floor(seconds / 3600).toString().padStart(2, '0');\n  const mins = Math.floor((seconds % 3600) / 60).toString().padStart(2, '0');\n  const secs = Math.floor(seconds % 60).toString().padStart(2, '0');\n  return `${hrs}:${mins}:${secs}`;\n}\n\nconst newExecutions = outputs.executions?.map(exec => {\n  const start = new Date(exec.startDate);\n  const stop = exec.stopDate ? new Date(exec.stopDate) : Date.now();\n  const durationSeconds = (stop - start) / 1000;\n\n  const logsUrl = getLogsLinkForExecutionArn(exec.executionArn, exec.startDate, exec.stopDate);\n\n  return {\n    ...exec,\n    duration: formatDuration(durationSeconds),\n    logsUrl: logsUrl,\n  };\n}) ?? [];\n\nreturn newExecutions;})(self.rawOutputs)}",
+        "showToastOnError": true,
+        "spec": {
+          "connectionGroup": {
+            "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+            "tags": [
+              "env:${connectionMetadata?.value?.env}"
+            ]
+          },
+          "fqn": "com.datadoghq.aws.stepfunctions.listExecutions",
+          "inputs": {
+            "region": "${connectionMetadata?.value?.region}",
+            "stateMachineArn": "${connectionMetadata?.value?.stackFeatures?.bulkReindex?.stateMachineArn}"
+          }
+        }
+      }
+    },
+    {
+      "id": "4e4c64fc-930c-4433-9215-5dbf3f33d6ca",
+      "name": "getLogsLinkForExecutionArn",
+      "type": "function",
+      "properties": {
+        "definition": "${((executionArn,startTime,endTime) => {const basePath = '/logs';\nconst urlParams = new URLSearchParams();\nconst fromEpoch = new Date(startTime).getTime();\nconst toEpoch = endTime ? new Date(endTime).getTime() : undefined;\n\nconst live = endTime == undefined;\n\n// Add query parameters\nurlParams.set('query', `@execution_arn:\"${executionArn}\"`);\nurlParams.set('from_ts', fromEpoch.toString());\nif(toEpoch) {\nurlParams.set('to_ts', toEpoch.toString());\n}\nurlParams.set('live', live.toString());\n  \nreturn `${basePath}?${urlParams.toString()}`;})}"
+      }
+    },
+    {
+      "id": "27013582-1303-40d4-8085-0e6997066f8d",
+      "name": "connectionId",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${undefined}"
+      }
+    },
+    {
+      "id": "b32e36d3-ffa2-4089-8107-4314a8db99ab",
+      "name": "bulkReindexParams",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${{}}"
+      }
+    },
+    {
+      "id": "e90968f0-87c7-4090-bb5c-c026a7587721",
+      "name": "describeSmExecution",
+      "type": "action",
+      "properties": {
+        "condition": "${!!smExecutionArn?.value}",
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "connectionGroup": {
+            "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+            "tags": [
+              "env:${connectionMetadata?.value?.env}"
+            ]
+          },
+          "fqn": "com.datadoghq.aws.stepfunctions.describeExecution",
+          "inputs": {
+            "executionArn": "${smExecutionArn.value}",
+            "region": "${connectionMetadata?.value?.region}"
+          }
+        }
+      }
+    },
+    {
+      "id": "039cd049-9572-4c6e-9598-90d78e06a695",
+      "name": "smExecutionArn",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${undefined}"
+      }
+    },
+    {
+      "id": "35684584-6896-45df-a686-750e88cd8e91",
+      "name": "listSignposts",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.listDatastoreItems",
+          "inputs": {
+            "datastoreId": "f0b0f631-24e5-422e-8769-0e9c33c4faf9",
+            "query": "env:${connectionMetadata?.value?.env}"
+          }
+        }
+      }
+    },
+    {
+      "id": "5ddb2905-5054-4d1d-b930-81d2c1ed9498",
+      "name": "putSignpost",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.putDatastoreItem",
+          "inputs": {
+            "datastoreId": "f0b0f631-24e5-422e-8769-0e9c33c4faf9",
+            "item": {
+              "active": "${createSignpostOptions.value.active}",
+              "bypassHeaderValue": "${createSignpostOptions.value.bypassHeaderValue}",
+              "env": "${connectionMetadata?.value?.env}",
+              "paths": "${createSignpostOptions.value.paths}",
+              "responseTemplate": "${createSignpostOptions.value.responseTemplate}",
+              "templateFields": "${createSignpostOptions.value.templateFields}"
+            }
+          }
+        }
+      },
+      "events": [
+        {
+          "name": "executionFinished",
+          "queryName": "listSignposts",
+          "type": "triggerQuery"
+        },
+        {
+          "name": "executionFinished",
+          "queryName": "listActiveSignposts",
+          "type": "triggerQuery"
+        }
+      ]
+    },
+    {
+      "id": "5d28c851-f927-487d-8452-1e29b8ffa258",
+      "name": "signpostPathOptions",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": ""
+      }
+    },
+    {
+      "id": "5fde2f61-4adf-4131-9f3e-b74aa617ed52",
+      "name": "createSignpostOptions",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${undefined}"
+      }
+    },
+    {
+      "id": "bab6f86c-3823-48b3-b099-8d3781dd58bf",
+      "name": "generateSignpostBypass",
+      "type": "function",
+      "properties": {
+        "definition": "${(() => {const randomPart = () => Math.random().toString(36).substring(2, 6);\n\nreturn `signpost-${randomPart()}-${randomPart()}`;})}"
+      }
+    },
+    {
+      "id": "22ad6aa5-cdb4-4075-b1e2-5d59a49fab80",
+      "name": "invokeSignpostLambda",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "connectionGroup": {
+            "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+            "tags": [
+              "env:${connectionMetadata?.value?.env}"
+            ]
+          },
+          "fqn": "com.datadoghq.aws.lambda.invoke_lambda",
+          "inputs": {
+            "functionName": "${connectionMetadata.value.stackFeatures.signposting.signpostLambdaArn}",
+            "inputPayload": {
+              "signposts": "${listActiveSignposts.outputs.items}"
+            },
+            "invocationType": "RequestResponse",
+            "region": "${connectionMetadata?.value?.region}"
+          }
+        }
+      }
+    },
+    {
+      "id": "aaa8e1ec-18fd-41d5-a71e-dc952214b602",
+      "name": "listActiveSignposts",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.listDatastoreItems",
+          "inputs": {
+            "datastoreId": "f0b0f631-24e5-422e-8769-0e9c33c4faf9",
+            "query": "env:${connectionMetadata?.value?.env} active:true"
+          }
+        }
+      },
+      "events": [
+        {
+          "name": "executionSuccess",
+          "queryName": "invokeSignpostLambda",
+          "type": "triggerQuery"
+        }
+      ]
+    },
+    {
+      "id": "df06a3ee-c845-4150-b5c1-a17137a09032",
+      "name": "updateSignpost",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": true,
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.updateDatastoreItem",
+          "inputs": {
+            "datastoreId": "f0b0f631-24e5-422e-8769-0e9c33c4faf9",
+            "key": "${updateSignpostOptions.value.id}",
+            "update": "${updateSignpostOptions.value}"
+          }
+        }
+      },
+      "events": [
+        {
+          "name": "executionSuccess",
+          "queryName": "listActiveSignposts",
+          "type": "triggerQuery"
+        },
+        {
+          "name": "executionFinished",
+          "queryName": "listSignposts",
+          "type": "triggerQuery"
+        }
+      ]
+    },
+    {
+      "id": "c99518a3-9089-4872-ae94-8ef09a50b922",
+      "name": "updateSignpostOptions",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${undefined}"
+      }
+    },
+    {
+      "id": "6d9caa16-736e-4601-ac68-2559a0ccaa3d",
+      "name": "deleteSignpost",
+      "type": "action",
+      "properties": {
+        "onlyTriggerManually": true,
+        "requiresConfirmation": false,
+        "showToastOnError": true,
+        "spec": {
+          "fqn": "com.datadoghq.dd.apps_datastore.deleteDatastoreItem",
+          "inputs": {
+            "datastoreId": "f0b0f631-24e5-422e-8769-0e9c33c4faf9",
+            "key": "${deleteSignpostOptions.value.id}"
+          }
+        }
+      },
+      "events": [
+        {
+          "name": "executionSuccess",
+          "queryName": "listActiveSignposts",
+          "type": "triggerQuery"
+        },
+        {
+          "name": "executionFinished",
+          "queryName": "listSignposts",
+          "type": "triggerQuery"
+        }
+      ]
+    },
+    {
+      "id": "97a4ecf3-396d-4f00-9eab-56571d58a4d0",
+      "name": "deleteSignpostOptions",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": ""
+      }
+    },
+    {
+      "id": "1e9872cd-885c-44f8-8f0b-0cd2bc32c48b",
+      "name": "signpostEditMode",
+      "type": "stateVariable",
+      "properties": {
+        "defaultValue": "${false}"
+      }
+    }
+  ],
+  "id": "767143b1-2cfb-4cf9-80a5-1793c68cbf9b",
+  "components": [
+    {
+      "events": [],
+      "name": "grid0",
+      "properties": {
+        "backgroundColor": "default",
+        "children": [
+          {
+            "events": [],
+            "name": "gridCell0",
+            "properties": {
+              "children": [
+                {
+                  "events": [
+                    {
+                      "componentName": "tabs",
+                      "name": "change",
+                      "stateFunction": "setTabIndex",
+                      "type": "setComponentState",
+                      "value": "0"
+                    },
+                    {
+                      "name": "change",
+                      "type": "setStateVariableValue",
+                      "value": "${selectEnvironment?.value}",
+                      "variableName": "connectionId"
+                    },
+                    {
+                      "name": "change",
+                      "queryName": "getConnectionMetadata",
+                      "type": "triggerQuery"
+                    }
+                  ],
+                  "name": "selectEnvironment",
+                  "properties": {
+                    "defaultValue": "",
+                    "isClearable": false,
+                    "isDisabled": false,
+                    "isMultiselect": "false",
+                    "isVisible": true,
+                    "label": "Environment",
+                    "options": "${getEnvironments?.outputs}",
+                    "placeholder": "Select an environment to get started",
+                    "tooltip": ""
+                  },
+                  "type": "select"
+                }
+              ],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 7,
+                  "width": 10,
+                  "x": 0,
+                  "y": 0
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "gridCell15_copy",
+            "properties": {
+              "children": [
+                {
+                  "events": [
+                    {
+                      "name": "click",
+                      "queryName": "getEnvironments",
+                      "type": "triggerQuery"
+                    },
+                    {
+                      "name": "click",
+                      "queryName": "getConnectionMetadata",
+                      "type": "triggerQuery"
+                    }
+                  ],
+                  "name": "globalRefreshButton",
+                  "properties": {
+                    "iconLeft": "refresh",
+                    "iconRight": "",
+                    "isBorderless": false,
+                    "isDisabled": false,
+                    "isLoading": "${getEnvironments?.isLoading || getConnectionMetadata?.isLoading}",
+                    "isPrimary": false,
+                    "isVisible": true,
+                    "label": "Refresh",
+                    "level": "default"
+                  },
+                  "type": "button"
+                }
+              ],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 4,
+                  "width": 2,
+                  "x": 10,
+                  "y": 3
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "gridCell1",
+            "properties": {
+              "children": [
+                {
+                  "events": [],
+                  "name": "tabs",
+                  "properties": {
+                    "alignment": "vertical",
+                    "children": [
+                      {
+                        "events": [],
+                        "name": "grid1",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "gridCell7_copy",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "textWelcomeTitle",
+                                    "properties": {
+                                      "content": "# Welcome to the Infrastructure Control Panel Demo",
+                                      "contentType": "markdown",
+                                      "isVisible": true,
+                                      "textAlign": "center",
+                                      "verticalAlign": "center"
+                                    },
+                                    "type": "text"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 22,
+                                    "width": 12,
+                                    "x": 0,
+                                    "y": 0
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell8_copy",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "textWelcomeGuidance",
+                                    "properties": {
+                                      "content": "${hasConnection() ? \"Use the left side menu to navigate\" : \"Select an environment to get started\"}",
+                                      "contentType": "markdown",
+                                      "isVisible": true,
+                                      "textAlign": "center",
+                                      "verticalAlign": "center"
+                                    },
+                                    "type": "text"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 12,
+                                    "width": 12,
+                                    "x": 0,
+                                    "y": 25
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            }
+                          ]
+                        },
+                        "type": "grid"
+                      },
+                      {
+                        "events": [],
+                        "name": "grid2",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "gridCell2",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "name": "click",
+                                        "sidePanelName": "sidePanelTriggerBulkReindex",
+                                        "type": "openSidePanel"
+                                      }
+                                    ],
+                                    "name": "buttonTriggerReindex",
+                                    "properties": {
+                                      "iconLeft": "plus",
+                                      "iconRight": "",
+                                      "isBorderless": false,
+                                      "isDisabled": false,
+                                      "isLoading": "${executeBulkReindex.isLoading}",
+                                      "isPrimary": true,
+                                      "isVisible": true,
+                                      "label": "Trigger Re-Index",
+                                      "level": "default"
+                                    },
+                                    "type": "button"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 4,
+                                    "width": 2,
+                                    "x": 10,
+                                    "y": 0
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell3",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "name": "tableRowClick",
+                                        "type": "setStateVariableValue",
+                                        "value": "${tableBulkReindexExecutions?.selectedRow?.content?.executionArn}",
+                                        "variableName": "smExecutionArn"
+                                      },
+                                      {
+                                        "name": "tableRowClick",
+                                        "sidePanelName": "sidePanelSmExecDetails",
+                                        "type": "openSidePanel"
+                                      },
+                                      {
+                                        "name": "tableRowClick",
+                                        "queryName": "describeSmExecution",
+                                        "type": "triggerQuery"
+                                      }
+                                    ],
+                                    "name": "tableBulkReindexExecutions",
+                                    "properties": {
+                                      "autoUpdateColumns": false,
+                                      "columns": [
+                                        {
+                                          "dataPath": "name",
+                                          "disableSortBy": false,
+                                          "header": "Execution Name",
+                                          "id": "64f21a9c-1e1b-4e00-8cf8-eb39a6cacf8a",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "status",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "defaultLevel": "default",
+                                            "isSoft": false,
+                                            "options": [
+                                              {
+                                                "level": "success",
+                                                "value": "SUCCEEDED"
+                                              },
+                                              {
+                                                "level": "danger",
+                                                "value": "FAILED"
+                                              }
+                                            ],
+                                            "type": "pill"
+                                          },
+                                          "header": "status",
+                                          "id": "e4da1ef7-e6b2-4eae-b612-57ca5bf34f63",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "startDate",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "format": {
+                                              "dateFormat": "yyyy-MM-dd",
+                                              "timeFormat": "HH:mm:ssXXX"
+                                            },
+                                            "incomingFormat": "auto_detect",
+                                            "isRelativeTime": true,
+                                            "type": "formatted_time"
+                                          },
+                                          "header": "Start Date",
+                                          "id": "b176399b-6fbf-493e-b748-9ca80b7a7f7c",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "duration",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "format": {
+                                              "dateFormat": "",
+                                              "timeFormat": "HH:mm:ssXXX"
+                                            },
+                                            "incomingFormat": "auto_detect",
+                                            "type": "formatted_time"
+                                          },
+                                          "header": "Duration",
+                                          "id": "4df8ed7f-0302-48c6-bd55-447315b8d960",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "logsUrl",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "label": "Logs",
+                                            "type": "link"
+                                          },
+                                          "header": "Logs",
+                                          "id": "0d01dc15-6d8a-4d4d-96c3-0d9da8ba9886",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "Task Description",
+                                          "header": "Task Description",
+                                          "id": "f12df1b8-1ab3-4d63-a662-2e3973e88b94",
+                                          "isDeleted": true,
+                                          "isFilterable": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Progress",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "percent"
+                                          },
+                                          "header": "Progress",
+                                          "id": "f3e7b625-0680-4fde-87b7-80fe7a491c6e",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "Priority",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "options": [
+                                              {
+                                                "level": "danger",
+                                                "value": "High"
+                                              },
+                                              {
+                                                "level": "warning",
+                                                "value": "Medium"
+                                              }
+                                            ],
+                                            "type": "pill"
+                                          },
+                                          "header": "Priority",
+                                          "id": "c49628c0-a81c-4e77-8158-3bee6a0f63f8",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "Assigned To",
+                                          "formatter": {
+                                            "type": "link"
+                                          },
+                                          "header": "Assigned To",
+                                          "id": "0eb7a777-ddaa-4935-ba2d-0f0e54e3bd45",
+                                          "isDeleted": true,
+                                          "isFilterable": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Due Date",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "format": {
+                                              "dateFormat": "MMM d, yyyy",
+                                              "timeFormat": ""
+                                            },
+                                            "type": "formatted_time"
+                                          },
+                                          "header": "Due Date",
+                                          "id": "4afacb31-2371-4ce9-8d70-f80e3301dae9",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "executionArn",
+                                          "header": "executionArn",
+                                          "id": "228c7a92-52c2-46b0-b058-e560a1aa6c4c",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "name",
+                                          "header": "name",
+                                          "id": "86115a72-5b88-428d-b6fc-c9f7ded5a36a",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "redriveCount",
+                                          "header": "redriveCount",
+                                          "id": "0343ede8-0e69-4d80-8ba7-607021a2902e",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "stateMachineArn",
+                                          "header": "stateMachineArn",
+                                          "id": "8ba6b7c5-74b7-437b-a33c-950e0784c24b",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "stopDate",
+                                          "header": "stopDate",
+                                          "id": "0874aa0f-bec6-44ba-af7a-775797dcf49d",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        }
+                                      ],
+                                      "data": "${listBulkReindexExecutions?.outputs ?? []}",
+                                      "defaultSorting": [
+                                        {
+                                          "column": "startDate",
+                                          "direction": "desc"
+                                        }
+                                      ],
+                                      "emptyStateCaption": "",
+                                      "globalFilter": false,
+                                      "hasColumnToolbar": false,
+                                      "hasSortToolbar": false,
+                                      "hasTimeFrameFilter": "",
+                                      "isLoading": "${listBulkReindexExecutions?.isLoading}",
+                                      "isScrollable": "vertical",
+                                      "isSubRowsEnabled": false,
+                                      "isVisible": true,
+                                      "isWrappable": false,
+                                      "pageSize": 10,
+                                      "paginationType": "client_side",
+                                      "rowButtons": [],
+                                      "searchable": true,
+                                      "summary": true,
+                                      "title": "Bulk Re-Index - Recent Executions",
+                                      "titleAlignment": "left",
+                                      "titleType": "plain_text",
+                                      "totalCount": 20
+                                    },
+                                    "type": "table"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 50,
+                                    "width": 12,
+                                    "x": 0,
+                                    "y": 4
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell8",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "name": "click",
+                                        "queryName": "listBulkReindexExecutions",
+                                        "type": "triggerQuery"
+                                      }
+                                    ],
+                                    "name": "buttonRefeshBulkReindexTable",
+                                    "properties": {
+                                      "iconLeft": "refresh",
+                                      "iconRight": "",
+                                      "isBorderless": true,
+                                      "isDisabled": false,
+                                      "isLoading": "${listBulkReindexExecutions.isLoading}",
+                                      "isPrimary": false,
+                                      "isVisible": true,
+                                      "label": "Refresh",
+                                      "level": "default"
+                                    },
+                                    "type": "button"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 4,
+                                    "width": 1,
+                                    "x": 0,
+                                    "y": 0
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            }
+                          ]
+                        },
+                        "type": "grid"
+                      },
+                      {
+                        "events": [],
+                        "name": "grid3",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "gridCell14",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "callback": "${() => {\r\n    debugger;\r\n    signpostEditMode?.setValue(false);\r\n    textInputSignpostId?.setValue(tableSignposts?.selectedRow?.content?.id);\r\n    const spo = new Set(signpostPathOptions?.value);\r\n    tableSignposts?.selectedRow?.content?.paths.forEach(path => spo.add(path));\r\n    signpostPathOptions?.setValue(Array.from(spo));\r\n    selectSignpostPaths_Update?.setValue(tableSignposts?.selectedRow?.content?.paths);\r\n    textInputSignpostBypassHeaderValue_Update?.setValue(tableSignposts?.selectedRow?.content?.bypassHeaderValue);\r\n    selectSignpostResponseTemplate_Update?.setValue(tableSignposts?.selectedRow?.content?.responseTemplate);\r\n    jsonSignpostTemplateVariables_Update?.setValue(JSON.stringify(tableSignposts?.selectedRow?.content?.templateFields));\r\n    checkboxSignpostActive_Update?.setIsChecked([tableSignposts?.selectedRow?.content?.active]);\r\n} }",
+                                        "name": "tableRowClick",
+                                        "type": "custom"
+                                      },
+                                      {
+                                        "name": "tableRowClick",
+                                        "sidePanelName": "sidePanelSignpost",
+                                        "type": "openSidePanel"
+                                      }
+                                    ],
+                                    "name": "tableSignposts",
+                                    "properties": {
+                                      "autoUpdateColumns": false,
+                                      "columns": [
+                                        {
+                                          "dataPath": "id",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "link"
+                                          },
+                                          "header": "id",
+                                          "id": "b9cb3f85-7fbb-42c1-8e5c-3259dadf50dd",
+                                          "isDeleted": false,
+                                          "isFilterable": false,
+                                          "isHidden": true
+                                        },
+                                        {
+                                          "dataPath": "env",
+                                          "header": "env",
+                                          "id": "e94df7f6-420f-4e64-bd10-0e254e779262",
+                                          "isHidden": true
+                                        },
+                                        {
+                                          "dataPath": "links",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "markdown"
+                                          },
+                                          "header": "Links",
+                                          "id": "1d70191c-e3e0-42c7-b2d5-ecfe1079007d",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "paths",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "tags"
+                                          },
+                                          "header": "paths",
+                                          "id": "0a6d695d-7c95-4e44-95d6-62917ba7991a",
+                                          "isFilterable": false,
+                                          "isHidden": true
+                                        },
+                                        {
+                                          "dataPath": "active",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "defaultLevel": "danger",
+                                            "isSoft": true,
+                                            "options": [
+                                              {
+                                                "level": "success",
+                                                "value": "true"
+                                              }
+                                            ],
+                                            "type": "pill"
+                                          },
+                                          "header": "active",
+                                          "id": "1cfcf48a-53a7-4702-bf34-219d8f638ef7",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "bypassHeaderValue",
+                                          "disableSortBy": false,
+                                          "header": "Bypass Header Value",
+                                          "id": "075f53db-969b-43c2-813a-439f9679433f",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "responseTemplate",
+                                          "disableSortBy": false,
+                                          "header": "Response Template",
+                                          "id": "14a1b369-ed3c-406e-b05f-f75ede5abe6a",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "templateFields",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "none"
+                                          },
+                                          "header": "templateFields",
+                                          "id": "3685ee7b-a872-46c3-8d73-fa18aa586154",
+                                          "isFilterable": false,
+                                          "isHidden": true
+                                        },
+                                        {
+                                          "dataPath": "templateFieldsMd",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "markdown"
+                                          },
+                                          "header": "Template Fields",
+                                          "id": "8268dd97-85ff-4922-a250-f75c2da2b1a4",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "headerBypassValue",
+                                          "header": "headerBypassValue",
+                                          "id": "6dbd85c0-cc09-4b3b-a9db-1a2f17038918",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Task Description",
+                                          "header": "Task Description",
+                                          "id": "aa2d7a6f-1676-4c41-8cbd-add6c4879d41",
+                                          "isDeleted": true,
+                                          "isFilterable": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Progress",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "percent"
+                                          },
+                                          "header": "Progress",
+                                          "id": "707759f7-f3c3-4c3d-928f-7f27007cc9e2",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "Priority",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "options": [
+                                              {
+                                                "level": "danger",
+                                                "value": "High"
+                                              },
+                                              {
+                                                "level": "warning",
+                                                "value": "Medium"
+                                              }
+                                            ],
+                                            "type": "pill"
+                                          },
+                                          "header": "Priority",
+                                          "id": "63facffa-ce6a-44ad-8ae2-d704d283b999",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "Due Date",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "format": {
+                                              "dateFormat": "MMM d, yyyy",
+                                              "timeFormat": ""
+                                            },
+                                            "type": "formatted_time"
+                                          },
+                                          "header": "Due Date",
+                                          "id": "489e48c5-2cba-4b94-888c-6257aacc8069",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        }
+                                      ],
+                                      "data": "${listSignposts?.outputs?.items?.map(x => { return {\r\n    ...x,\r\n    links: x.paths.map((route, index) => `- [${route}](https://${connectionMetadata?.value?.stackFeatures?.signposting?.distributionDomainName}${route})`).join(\"\\n\") ?? 'no links',\r\n    templateFieldsMd: '| key | value |\\n|---|---|\\n' + Object.entries(x.templateFields).map(([k,v]) => `| ${k} | ${v} |`).join('\\n'),\r\n}})}",
+                                      "defaultSorting": [],
+                                      "emptyStateCaption": "",
+                                      "globalFilter": false,
+                                      "hasColumnToolbar": false,
+                                      "hasSortToolbar": false,
+                                      "hasTimeFrameFilter": "",
+                                      "isLoading": "${listSignposts?.isLoading || updateSignpost?.isLoading || putSignpost?.isLoading || deleteSignpost?.isLoading || listActiveSignposts?.isLoading || invokeSignpostLambda?.isLoading}",
+                                      "isScrollable": "vertical",
+                                      "isSubRowsEnabled": false,
+                                      "isVisible": true,
+                                      "isWrappable": false,
+                                      "pageSize": 10,
+                                      "paginationType": "client_side",
+                                      "rowButtons": [
+                                        {
+                                          "events": [
+                                            {
+                                              "name": "click",
+                                              "type": "setStateVariableValue",
+                                              "uuid": "d620e24a-9fbd-49bb-b624-bb15cd48a849",
+                                              "value": "${{\r\n    id: tableSignposts?.selectedRow?.content?.id,\r\n    active: true,\r\n}}",
+                                              "variableName": "updateSignpostOptions"
+                                            },
+                                            {
+                                              "name": "click",
+                                              "queryName": "updateSignpost",
+                                              "type": "triggerQuery",
+                                              "uuid": "0ab12874-2d42-414e-b8fb-31a10b6de5a9"
+                                            }
+                                          ],
+                                          "name": "button1",
+                                          "properties": {
+                                            "isBorderless": false,
+                                            "isDisabled": "${(currentRow) => (`${!!currentRow.active}`)}",
+                                            "isPrimary": true,
+                                            "isVisible": "${(currentRow) => (`${!currentRow.active}`)}",
+                                            "label": "Enable",
+                                            "level": "success"
+                                          },
+                                          "type": "button"
+                                        },
+                                        {
+                                          "events": [
+                                            {
+                                              "name": "click",
+                                              "type": "setStateVariableValue",
+                                              "uuid": "08c20da8-f480-4d72-aa54-df99e3eb1d39",
+                                              "value": "${{\r\n    id: tableSignposts?.selectedRow?.content?.id,\r\n    active: false,\r\n}}",
+                                              "variableName": "updateSignpostOptions"
+                                            },
+                                            {
+                                              "name": "click",
+                                              "queryName": "updateSignpost",
+                                              "type": "triggerQuery",
+                                              "uuid": "64fc2dd3-d4ee-4f75-a102-90e4633e3060"
+                                            }
+                                          ],
+                                          "name": "button2",
+                                          "properties": {
+                                            "isBorderless": false,
+                                            "isDisabled": "${(currentRow) => (`${!currentRow.active}`)}",
+                                            "isPrimary": true,
+                                            "isVisible": "${(currentRow) => (`${!!currentRow.active}`)}",
+                                            "label": "Disable",
+                                            "level": "warning"
+                                          },
+                                          "type": "button"
+                                        },
+                                        {
+                                          "events": [
+                                            {
+                                              "name": "click",
+                                              "type": "setStateVariableValue",
+                                              "uuid": "6684b638-07e9-4457-8899-b4fd846823d6",
+                                              "value": "${{\r\n    id: tableSignposts?.selectedRow?.content?.id,\r\n}}",
+                                              "variableName": "deleteSignpostOptions"
+                                            },
+                                            {
+                                              "name": "click",
+                                              "queryName": "deleteSignpost",
+                                              "type": "triggerQuery",
+                                              "uuid": "5bdbbac8-a610-4a2a-b395-c6131dc2ff0f"
+                                            }
+                                          ],
+                                          "name": "button3",
+                                          "properties": {
+                                            "isBorderless": "false",
+                                            "isDisabled": false,
+                                            "isPrimary": "false",
+                                            "isVisible": true,
+                                            "label": "Delete",
+                                            "level": "danger"
+                                          },
+                                          "type": "button"
+                                        }
+                                      ],
+                                      "searchable": true,
+                                      "summary": false,
+                                      "title": "Signpost Rules",
+                                      "titleAlignment": "left",
+                                      "titleType": "plain_text",
+                                      "totalCount": 20
+                                    },
+                                    "type": "table"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 57,
+                                    "width": 12,
+                                    "x": 0,
+                                    "y": 6
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell15",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "modalName": "modalAddSignpost",
+                                        "name": "click",
+                                        "type": "openModal"
+                                      }
+                                    ],
+                                    "name": "buttonAddSignpost",
+                                    "properties": {
+                                      "iconLeft": "plus",
+                                      "iconRight": "",
+                                      "isBorderless": false,
+                                      "isDisabled": false,
+                                      "isLoading": "${putSignpost.isLoading}",
+                                      "isPrimary": true,
+                                      "isVisible": true,
+                                      "label": "Add Signpost",
+                                      "level": "default"
+                                    },
+                                    "type": "button"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 4,
+                                    "width": 2,
+                                    "x": 10,
+                                    "y": 0
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell16",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "textDomainName",
+                                    "properties": {
+                                      "content": "Distribution Domain Name: [${connectionMetadata?.value?.stackFeatures?.signposting?.distributionDomainName}](https://${connectionMetadata?.value?.stackFeatures?.signposting?.distributionDomainName})",
+                                      "contentType": "markdown",
+                                      "isVisible": true,
+                                      "textAlign": "left",
+                                      "verticalAlign": "top"
+                                    },
+                                    "type": "text"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 3,
+                                    "width": 9,
+                                    "x": 0,
+                                    "y": 0
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell17",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "textBypassHeader",
+                                    "properties": {
+                                      "content": "Signposting Bypass Header: `${connectionMetadata?.value?.stackFeatures?.signposting?.bypassHeaderName}`",
+                                      "contentType": "markdown",
+                                      "isVisible": true,
+                                      "textAlign": "left",
+                                      "verticalAlign": "top"
+                                    },
+                                    "type": "text"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 3,
+                                    "width": 9,
+                                    "x": 0,
+                                    "y": 3
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell19",
+                              "properties": {
+                                "children": [],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 7,
+                                    "width": 4,
+                                    "x": 0,
+                                    "y": 85
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            }
+                          ]
+                        },
+                        "type": "grid"
+                      },
+                      {
+                        "events": [],
+                        "name": "grid6",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "gridCell0_copy",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "ipAddress",
+                                    "properties": {
+                                      "defaultValue": "${(() => {\r\n    var xhr = new XMLHttpRequest();\r\n    xhr.responseType = 'json';\r\n    xhr.open('GET', 'https://api.ipify.org?format=json', false);\r\n    xhr.send(null);\r\n    return xhr.response.ip;\r\n})()}",
+                                      "isDisabled": false,
+                                      "isVisible": true,
+                                      "label": "IP Address:",
+                                      "placeholder": ""
+                                    },
+                                    "type": "textInput"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 7,
+                                    "width": 4,
+                                    "x": 4,
+                                    "y": 11
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell1_copy",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "label": "IP address ${ipAddress?.value} added to ${connectionMetadata?.value?.env} allowlist",
+                                        "level": "success",
+                                        "name": "click",
+                                        "type": "toastNotification"
+                                      }
+                                    ],
+                                    "name": "nonprodSubmit",
+                                    "properties": {
+                                      "isBorderless": false,
+                                      "isDisabled": false,
+                                      "isLoading": false,
+                                      "isPrimary": true,
+                                      "isVisible": true,
+                                      "label": "Add IP to Allowlist",
+                                      "level": "success"
+                                    },
+                                    "type": "button"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 4,
+                                    "width": 4,
+                                    "x": 4,
+                                    "y": 19
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            }
+                          ]
+                        },
+                        "type": "grid"
+                      },
+                      {
+                        "events": [],
+                        "name": "grid7",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "gridCell13",
+                              "properties": {
+                                "children": [],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 32,
+                                    "width": 4,
+                                    "x": 2,
+                                    "y": 165
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell41",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "refundsProcessInputFiles",
+                                    "properties": {
+                                      "acceptedFileTypes": [
+                                        ".csv"
+                                      ],
+                                      "isVisible": true,
+                                      "label": "File Input"
+                                    },
+                                    "type": "fileInput"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 28,
+                                    "width": 12,
+                                    "x": 0,
+                                    "y": 0
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell19_copy",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [],
+                                    "name": "refundsProcessDataPreview",
+                                    "properties": {
+                                      "autoUpdateColumns": false,
+                                      "columns": [
+                                        {
+                                          "dataPath": "Invoice Number",
+                                          "header": "Invoice Number",
+                                          "id": "bd7ad79d-6f13-4e85-8ffe-dc3dc2a7f0ec",
+                                          "isDeleted": false,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Invoice Amount",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "none"
+                                          },
+                                          "header": "Invoice Amount",
+                                          "id": "26586799-b511-4af3-b21e-ca5d49d16e00",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "Status",
+                                          "disableSortBy": false,
+                                          "header": "Status",
+                                          "id": "cb6c57cc-0b8c-4600-baf1-3a92208beff7",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "Oracle Message",
+                                          "header": "Oracle Message",
+                                          "id": "23d94005-36d0-47d1-9d85-a287507b76c3",
+                                          "isDeleted": false,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Last Updated Date",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "format": {
+                                              "dateFormat": "dd/MM/yyyy",
+                                              "timeFormat": ""
+                                            },
+                                            "incomingFormat": "auto_detect",
+                                            "type": "formatted_time"
+                                          },
+                                          "header": "Last Updated Date",
+                                          "id": "3067c10d-842a-4379-9ded-f2263fc4c0c6",
+                                          "isFilterable": false
+                                        },
+                                        {
+                                          "dataPath": "column-53affa73",
+                                          "disableSortBy": false,
+                                          "header": "New Column 5",
+                                          "id": "49f258c4-44bc-4fb6-a025-3f82bacbb0f2",
+                                          "isDeleted": true,
+                                          "isUserAdded": true
+                                        },
+                                        {
+                                          "dataPath": "Last Updated Date",
+                                          "header": "Last Updated Date",
+                                          "id": "468cfef8-2e83-4b5f-8c0a-055b8b54a9b6",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Task Description",
+                                          "header": "Task Description",
+                                          "id": "10000009-32ad-425f-a89a-ead879efe309",
+                                          "isDeleted": true,
+                                          "isFilterable": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Progress",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "type": "percent"
+                                          },
+                                          "header": "Progress",
+                                          "id": "4792c49b-2a98-4e2e-8901-32554b8f11e2",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "Priority",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "options": [
+                                              {
+                                                "level": "danger",
+                                                "value": "High"
+                                              },
+                                              {
+                                                "level": "warning",
+                                                "value": "Medium"
+                                              }
+                                            ],
+                                            "type": "pill"
+                                          },
+                                          "header": "Priority",
+                                          "id": "1c96b337-6908-44e9-a230-0b191f42419a",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "Assigned To",
+                                          "formatter": {
+                                            "type": "link"
+                                          },
+                                          "header": "Assigned To",
+                                          "id": "db10440a-e831-49df-9354-7a0dd5387ba2",
+                                          "isDeleted": true,
+                                          "isFilterable": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Due Date",
+                                          "disableSortBy": false,
+                                          "formatter": {
+                                            "format": {
+                                              "dateFormat": "MMM d, yyyy",
+                                              "timeFormat": ""
+                                            },
+                                            "type": "formatted_time"
+                                          },
+                                          "header": "Due Date",
+                                          "id": "6cab39c8-9957-4b96-8dcc-ea3718e618ae",
+                                          "isDeleted": true,
+                                          "isFilterable": true
+                                        },
+                                        {
+                                          "dataPath": "file",
+                                          "header": "file",
+                                          "id": "3af1f3f0-dba9-4913-a092-b1ba09d0abe1",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "url",
+                                          "header": "url",
+                                          "id": "20a7f418-7f09-4a2b-97da-fbdd3cf7b646",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "Last Updated Date",
+                                          "header": "Last Updated Date",
+                                          "id": "4ca06e0b-54d1-4294-8cdf-61beb091fd3c",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        },
+                                        {
+                                          "dataPath": "text",
+                                          "header": "text",
+                                          "id": "e862ce83-ace3-4d3d-9cc9-76b7c8fbf8cd",
+                                          "isDeleted": true,
+                                          "isHidden": false
+                                        }
+                                      ],
+                                      "data": "${refundsProcessInputFiles?.files?.map(f => f?.data?.withHeaders)?.filter(Boolean).flat() ?? []}\n",
+                                      "defaultSorting": [],
+                                      "globalFilter": false,
+                                      "hasColumnToolbar": true,
+                                      "hasSortToolbar": true,
+                                      "hasTimeFrameFilter": "",
+                                      "isLoading": false,
+                                      "isScrollable": "vertical",
+                                      "isSubRowsEnabled": false,
+                                      "isVisible": true,
+                                      "isWrappable": false,
+                                      "pageSize": 20,
+                                      "paginationType": "client_side",
+                                      "rowButtons": [],
+                                      "searchable": true,
+                                      "summary": true,
+                                      "title": "Data Preview",
+                                      "titleType": "plain_text",
+                                      "totalCount": 20
+                                    },
+                                    "type": "table"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 26,
+                                    "width": 12,
+                                    "x": 0,
+                                    "y": 28
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            },
+                            {
+                              "events": [],
+                              "name": "gridCell42",
+                              "properties": {
+                                "children": [
+                                  {
+                                    "events": [
+                                      {
+                                        "label": "This functionality is a lie",
+                                        "level": "warning",
+                                        "name": "click",
+                                        "type": "toastNotification"
+                                      }
+                                    ],
+                                    "name": "buttonProcessRefunds",
+                                    "properties": {
+                                      "iconLeft": "",
+                                      "iconRight": "",
+                                      "isBorderless": false,
+                                      "isDisabled": "${!(refundsProcessInputFiles?.files?.length > 0)}",
+                                      "isLoading": false,
+                                      "isPrimary": true,
+                                      "isVisible": true,
+                                      "label": "Process Refunds",
+                                      "level": "success"
+                                    },
+                                    "type": "button"
+                                  }
+                                ],
+                                "isVisible": "true",
+                                "layout": {
+                                  "default": {
+                                    "height": 4,
+                                    "width": 2,
+                                    "x": 10,
+                                    "y": 54
+                                  }
+                                }
+                              },
+                              "type": "gridCell"
+                            }
+                          ]
+                        },
+                        "type": "grid"
+                      }
+                    ],
+                    "hideBody": false,
+                    "hideTabs": "${!hasConnection()}",
+                    "impact": "low",
+                    "isVisible": true,
+                    "style": "default",
+                    "tabs": [
+                      {
+                        "isDisabled": false,
+                        "isVisible": true,
+                        "label": "Welcome",
+                        "value": "grid1"
+                      },
+                      {
+                        "isDisabled": "${!connectionMetadata?.value?.stackFeatures?.ipAllowlist}",
+                        "isVisible": true,
+                        "label": "IP Allowlist",
+                        "value": "grid6"
+                      },
+                      {
+                        "isDisabled": "${!connectionMetadata?.value?.stackFeatures?.signposting}",
+                        "isVisible": true,
+                        "label": "Signposting",
+                        "value": "grid3"
+                      },
+                      {
+                        "isDisabled": "${!connectionMetadata?.value?.stackFeatures?.bulkReindex}",
+                        "isVisible": true,
+                        "label": "Bulk Re-Index",
+                        "value": "grid2"
+                      },
+                      {
+                        "isDisabled": "${!connectionMetadata?.value?.stackFeatures?.refundProcessor}",
+                        "isVisible": true,
+                        "label": "Refund Processor",
+                        "value": "grid7"
+                      }
+                    ]
+                  },
+                  "type": "tabs"
+                }
+              ],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 72,
+                  "width": 12,
+                  "x": 0,
+                  "y": 10
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "gridCell4",
+            "properties": {
+              "children": [],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 7,
+                  "width": 4,
+                  "x": 1,
+                  "y": 134
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "gridCell5",
+            "properties": {
+              "children": [],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 7,
+                  "width": 4,
+                  "x": 6,
+                  "y": 134
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "gridCell6",
+            "properties": {
+              "children": [],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 11,
+                  "width": 1,
+                  "x": 0,
+                  "y": 134
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "gridCell7",
+            "properties": {
+              "children": [],
+              "isVisible": "true",
+              "layout": {
+                "default": {
+                  "height": 100,
+                  "width": 12,
+                  "x": 0,
+                  "y": 145
+                }
+              }
+            },
+            "type": "gridCell"
+          },
+          {
+            "events": [],
+            "name": "sidePanelSmExecDetails",
+            "properties": {
+              "children": [
+                {
+                  "events": [],
+                  "name": "grid4",
+                  "properties": {
+                    "children": [
+                      {
+                        "events": [],
+                        "name": "gridCell9",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "jsonExecutionInput",
+                              "properties": {
+                                "defaultValue": "${describeSmExecution?.outputs?.execution?.input}",
+                                "defaultViewMode": "gui",
+                                "isVisible": "${!describeSmExecution?.isLoading}",
+                                "label": "Execution Input",
+                                "readOnly": true
+                              },
+                              "type": "jsonInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 62,
+                              "width": 12,
+                              "x": 0,
+                              "y": 0
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell10",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 39,
+                              "width": 12,
+                              "x": 0,
+                              "y": 62
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell11",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 50,
+                              "width": 12,
+                              "x": 0,
+                              "y": 101
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell12",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 8,
+                              "width": 2,
+                              "x": 0,
+                              "y": 151
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      }
+                    ]
+                  },
+                  "type": "grid"
+                }
+              ],
+              "hideCloseButton": false,
+              "title": "State Machine Execution Details",
+              "width": "50%"
+            },
+            "type": "sidePanel"
+          },
+          {
+            "events": [],
+            "name": "sidePanelTriggerBulkReindex",
+            "properties": {
+              "children": [
+                {
+                  "events": [],
+                  "name": "grid5",
+                  "properties": {
+                    "children": [
+                      {
+                        "events": [],
+                        "name": "gridCell8_copy1",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "callback": "${() => {\r\n    formTriggerReindex?.setValue({\r\n        ...formTriggerReindex?.value,\r\n        types: formTriggerReindex?.jsonSchema?.properties?.types?.['x-checkboxOptions']?.length > 0 ? formTriggerReindex?.value?.types : \"[]\",\r\n    })\r\n} }",
+                                  "name": "change",
+                                  "type": "custom"
+                                },
+                                {
+                                  "name": "submit",
+                                  "type": "setStateVariableValue",
+                                  "value": "${formTriggerReindex.value}",
+                                  "variableName": "bulkReindexParams"
+                                },
+                                {
+                                  "name": "submit",
+                                  "sidePanelName": "sidePanelTriggerBulkReindex",
+                                  "type": "closeSidePanel"
+                                },
+                                {
+                                  "name": "submit",
+                                  "queryName": "executeBulkReindex",
+                                  "type": "triggerQuery"
+                                },
+                                {
+                                  "componentName": "formTriggerReindex",
+                                  "name": "submit",
+                                  "stateFunction": "setValue",
+                                  "type": "setComponentState",
+                                  "value": "${formTriggerReindex?.defaultValue}"
+                                }
+                              ],
+                              "name": "formTriggerReindex",
+                              "properties": {
+                                "defaultValue": "${{\r\n    cleanRecords: 'false',\r\n}}",
+                                "isDisabled": false,
+                                "isVisible": true,
+                                "jsonSchema": {
+                                  "properties": {
+                                    "class": {
+                                      "anyOf": "${Object.entries(connectionMetadata?.value?.stackFeatures?.bulkReindex?.indexes?.[formTriggerReindex?.value?.index]?.classes ?? {}).map(([ k, v]) => {\r\n  return {\r\n    \"title\": v.name,\r\n    \"const\": k,\r\n  }\r\n})}",
+                                      "title": "Class Name",
+                                      "type": "string"
+                                    },
+                                    "cleanRecords": {
+                                      "anyOf": [
+                                        {
+                                          "const": "true",
+                                          "title": "Yes"
+                                        },
+                                        {
+                                          "const": "false",
+                                          "title": "No"
+                                        }
+                                      ],
+                                      "title": "Clear Existing Records",
+                                      "type": "string"
+                                    },
+                                    "index": {
+                                      "anyOf": "${Object.entries(connectionMetadata?.value?.stackFeatures?.bulkReindex?.indexes ?? {}).map(([ k, v]) => {\n  return {\n    \"title\": v.name,\n    \"const\": k,\n  }\n})}",
+                                      "title": "Index",
+                                      "type": "string"
+                                    },
+                                    "types": {
+                                      "default": "",
+                                      "title": "Types",
+                                      "type": "string",
+                                      "x-checkboxOptions": "${connectionMetadata?.value?.stackFeatures?.bulkReindex?.indexes?.[formTriggerReindex?.value?.index]?.classes?.[formTriggerReindex?.value?.class]?.types?.map(t => {\n  return {\n    \"const\": t,\n  }\n}) ?? []}"
+                                    }
+                                  },
+                                  "required": "${\nObject.entries(\n  self.uiSchema['ui:options']?.['appBuilderRequiredFields'] ?? {}\n).flatMap(([fieldName, isRequiredValue]) => {\n  // isRequired value is a template expression\n  if (typeof isRequiredValue === 'string') {\n    return `\\${${isRequiredValue} ? \"${fieldName}\" : null}`;\n  }\n  if (typeof isRequiredValue === 'boolean') {\n    return isRequiredValue ? fieldName : [];\n  }\n  return [];\n})\n}",
+                                  "title": "",
+                                  "type": "object"
+                                },
+                                "uiSchema": {
+                                  "class": {
+                                    "ui:options": {
+                                      "widget": "SelectWidget"
+                                    }
+                                  },
+                                  "cleanRecords": {
+                                    "ui:options": {
+                                      "widget": "SelectWidget"
+                                    }
+                                  },
+                                  "index": {
+                                    "ui:options": {
+                                      "widget": "SelectWidget"
+                                    }
+                                  },
+                                  "types": {
+                                    "ui:options": {
+                                      "disabled": false,
+                                      "isVisible": "${formTriggerReindex?.jsonSchema?.properties?.types?.['x-checkboxOptions']?.length > 0}",
+                                      "widget": "CheckboxWidget"
+                                    }
+                                  },
+                                  "ui:options": {
+                                    "appBuilderRequiredFields": {
+                                      "class": true,
+                                      "cleanRecords": true,
+                                      "types": "${!!connectionMetadata?.value?.stackFeatures?.bulkReindex?.indexes?.[formTriggerReindex?.value?.index]?.classes?.[formTriggerReindex?.value?.class]?.types}"
+                                    }
+                                  },
+                                  "ui:order": [
+                                    "index",
+                                    "class",
+                                    "types",
+                                    "cleanRecords"
+                                  ]
+                                }
+                              },
+                              "type": "schemaForm"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 76,
+                              "width": 12,
+                              "x": 0,
+                              "y": 0
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      }
+                    ]
+                  },
+                  "type": "grid"
+                }
+              ],
+              "hideCloseButton": false,
+              "title": "Title",
+              "width": "50%"
+            },
+            "type": "sidePanel"
+          },
+          {
+            "events": [],
+            "name": "modalAddSignpost",
+            "properties": {
+              "children": [
+                {
+                  "events": [],
+                  "name": "grid8",
+                  "properties": {
+                    "children": [
+                      {
+                        "events": [],
+                        "name": "gridCell18",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 4,
+                              "x": 0,
+                              "y": 420
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell20",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 7,
+                              "x": 0,
+                              "y": 413
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell21",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 4,
+                              "x": 0,
+                              "y": 279
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell22",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 1,
+                              "x": 8,
+                              "y": 135
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell23",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 13,
+                              "width": 3,
+                              "x": 0,
+                              "y": 293
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell24",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "callback": "${ () => {\r\n    const pathInput = textInputAddSignpostPath?.value;\r\n    if (!pathInput || pathInput === \"\") { return; }\r\n    const path = `/${pathInput.toLowerCase().replaceAll(/(^\\/)|(\\/+$)/g, '')}`;\r\n    const spo = new Set(signpostPathOptions?.value);\r\n    spo.add(path);\r\n    signpostPathOptions.setValue(Array.from(spo));\r\n    const ssp = new Set(selectSignpostPaths?.value);\r\n    ssp.add(path);\r\n    selectSignpostPaths?.setValue(Array.from(ssp));\r\n    textInputAddSignpostPath?.setValue(\"\");\r\n} }",
+                                  "name": "submit",
+                                  "type": "custom"
+                                }
+                              ],
+                              "name": "textInputAddSignpostPath",
+                              "properties": {
+                                "defaultValue": "",
+                                "isDisabled": false,
+                                "isVisible": true,
+                                "label": "Add Paths",
+                                "placeholder": "/path"
+                              },
+                              "type": "textInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 8,
+                              "x": 0,
+                              "y": 0
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell25",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 4,
+                              "x": 0,
+                              "y": 286
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell26",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 6,
+                              "x": 1,
+                              "y": 306
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell27",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "selectSignpostPaths",
+                              "properties": {
+                                "defaultValue": "",
+                                "isClearable": true,
+                                "isDisabled": false,
+                                "isMultiselect": true,
+                                "isVisible": true,
+                                "label": "",
+                                "options": "${signpostPathOptions?.value}",
+                                "placeholder": "Signposted Paths"
+                              },
+                              "type": "select"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 12,
+                              "x": 0,
+                              "y": 7
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell28",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 89,
+                              "width": 10,
+                              "x": 2,
+                              "y": 190
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell29",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 44,
+                              "width": 12,
+                              "x": 0,
+                              "y": 146
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell22_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "callback": "${ () => {\r\n    const pathInput = textInputAddSignpostPath?.value;\r\n    if (!pathInput || pathInput === \"\") { return; }\r\n    const path = `/${pathInput.toLowerCase().replaceAll(/(^\\/)|(\\/+$)/g, '')}`;\r\n    const spo = new Set(signpostPathOptions?.value);\r\n    spo.add(path);\r\n    signpostPathOptions.setValue(Array.from(spo));\r\n    const ssp = new Set(selectSignpostPaths?.value);\r\n    ssp.add(path);\r\n    selectSignpostPaths?.setValue(Array.from(ssp));\r\n    textInputAddSignpostPath?.setValue(\"\");\r\n} }",
+                                  "name": "click",
+                                  "type": "custom"
+                                }
+                              ],
+                              "name": "buttonAddSignpostPath",
+                              "properties": {
+                                "iconLeft": "plus",
+                                "iconRight": "",
+                                "isBorderless": true,
+                                "isDisabled": false,
+                                "isLoading": false,
+                                "isPrimary": true,
+                                "isVisible": true,
+                                "label": "",
+                                "level": "default"
+                              },
+                              "type": "button"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 1,
+                              "x": 8,
+                              "y": 3
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell30",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "componentName": "jsonSignpostTemplateVariables",
+                                  "name": "change",
+                                  "stateFunction": "setValue",
+                                  "type": "setComponentState",
+                                  "value": "${(() => {\r\n    const templateFields = connectionMetadata?.value?.stackFeatures?.signposting?.customResponseBodies?.[selectSignpostResponseTemplate?.value]?.templateFields;\r\n    fields = {}\r\n    for (field of templateFields) {\r\n        fields[field] = null;\r\n    }\r\n    return JSON.stringify(fields);\r\n})()}"
+                                }
+                              ],
+                              "name": "selectSignpostResponseTemplate",
+                              "properties": {
+                                "defaultValue": "",
+                                "isClearable": false,
+                                "isDisabled": false,
+                                "isMultiselect": "false",
+                                "isVisible": true,
+                                "label": "Response Template",
+                                "options": "${Object.keys(connectionMetadata?.value?.stackFeatures?.signposting?.customResponseBodies)}",
+                                "placeholder": "Select value"
+                              },
+                              "type": "select"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 9,
+                              "x": 0,
+                              "y": 22
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell31",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 100,
+                              "width": 12,
+                              "x": 0,
+                              "y": 313
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell33",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 4,
+                              "x": 6,
+                              "y": 139
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell34",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "jsonSignpostTemplateVariables",
+                              "properties": {
+                                "defaultValue": "{}",
+                                "defaultViewMode": "gui",
+                                "isVisible": true,
+                                "label": "Template Variables",
+                                "readOnly": "false"
+                              },
+                              "type": "jsonInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 29,
+                              "width": 12,
+                              "x": 0,
+                              "y": 31
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell32",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "name": "click",
+                                  "type": "setStateVariableValue",
+                                  "value": "${{\r\n    paths: selectSignpostPaths?.value,\r\n    bypassHeaderValue: textInputSignpostBypassHeaderValue?.value,\r\n    responseTemplate: selectSignpostResponseTemplate?.value,\r\n    templateFields: Object.fromEntries(Object.entries(jsonSignpostTemplateVariables?.value).filter(([key, value]) => value != null && value !== '')),\r\n    active: checkboxSignpostActive?.isChecked[0],\r\n    env: connectionMetadata?.value?.env,\r\n}}",
+                                  "variableName": "createSignpostOptions"
+                                },
+                                {
+                                  "name": "click",
+                                  "queryName": "putSignpost",
+                                  "type": "triggerQuery"
+                                },
+                                {
+                                  "modalName": "modalAddSignpost",
+                                  "name": "click",
+                                  "type": "closeModal"
+                                },
+                                {
+                                  "callback": "${ () => {\r\n    textInputAddSignpostPath?.setValue(\"\");\r\n    selectSignpostPaths?.setValue([]);\r\n    textInputSignpostBypassHeaderValue?.setValue(\"\");\r\n    selectSignpostResponseTemplate?.setValue();\r\n    jsonSignpostTemplateVariables?.setValue(jsonSignpostTemplateVariables?.defaultValue);\r\n} }",
+                                  "name": "click",
+                                  "type": "custom"
+                                }
+                              ],
+                              "name": "buttonCreateSignpost",
+                              "properties": {
+                                "iconLeft": "",
+                                "iconRight": "",
+                                "isBorderless": false,
+                                "isDisabled": "${!(\r\n    selectSignpostPaths?.value?.length > 0\r\n    && textInputSignpostBypassHeaderValue?.value?.length > 0\r\n    && selectSignpostResponseTemplate?.value?.length > 0\r\n    && jsonSignpostTemplateVariables?.value\r\n)}",
+                                "isLoading": "${listSignposts?.isLoading || listActiveSignposts.isLoading || invokeSignpostLambda?.isLoading}",
+                                "isPrimary": true,
+                                "isVisible": true,
+                                "label": "Create Signpost",
+                                "level": "success"
+                              },
+                              "type": "button"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 12,
+                              "x": 0,
+                              "y": 65
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell35",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "textInputSignpostBypassHeaderValue",
+                              "properties": {
+                                "defaultValue": "",
+                                "isDisabled": false,
+                                "isVisible": true,
+                                "label": "Bypass Header Value",
+                                "placeholder": ""
+                              },
+                              "type": "textInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 9,
+                              "x": 0,
+                              "y": 13
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell36",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "componentName": "textInputSignpostBypassHeaderValue",
+                                  "name": "click",
+                                  "stateFunction": "setValue",
+                                  "type": "setComponentState",
+                                  "value": "${generateSignpostBypass()}"
+                                }
+                              ],
+                              "name": "buttonGenerateBypassHeader",
+                              "properties": {
+                                "iconLeft": "",
+                                "iconRight": "",
+                                "isBorderless": false,
+                                "isDisabled": false,
+                                "isLoading": false,
+                                "isPrimary": false,
+                                "isVisible": true,
+                                "label": "Generate",
+                                "level": "default"
+                              },
+                              "type": "button"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 3,
+                              "x": 9,
+                              "y": 16
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell37",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "checkboxSignpostActive",
+                              "properties": {
+                                "defaultIsChecked": "${new Array(self.options ? self.options.length : 0).fill(true)}",
+                                "isDisabled": false,
+                                "isMultiline": false,
+                                "isVisible": true,
+                                "label": "",
+                                "options": "${[\n    {\n        \"label\": \"Enable Immediately\",\n        \"value\": \"active\"\n    }\n]}"
+                              },
+                              "type": "checkbox"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 4,
+                              "x": 0,
+                              "y": 61
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      }
+                    ]
+                  },
+                  "type": "grid"
+                }
+              ],
+              "isVisible": true,
+              "size": "md",
+              "title": "Create Signpost"
+            },
+            "type": "modal"
+          },
+          {
+            "events": [
+              {
+                "name": "close",
+                "type": "setStateVariableValue",
+                "value": "${false}",
+                "variableName": "signpostEditMode"
+              }
+            ],
+            "name": "sidePanelSignpost",
+            "properties": {
+              "children": [
+                {
+                  "events": [],
+                  "name": "grid9",
+                  "properties": {
+                    "children": [
+                      {
+                        "events": [],
+                        "name": "gridCell24_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "callback": "${ () => {\r\n    const pathInput = textInputAddSignpostPath_Update?.value;\r\n    if (!pathInput || pathInput === \"\") { return; }\r\n    const path = `/${pathInput.toLowerCase().replaceAll(/(^\\/)|(\\/+$)/g, '')}`;\r\n    const spo = new Set(signpostPathOptions?.value);\r\n    spo.add(path);\r\n    signpostPathOptions.setValue(Array.from(spo));\r\n    const ssp = new Set(selectSignpostPaths_Update?.value);\r\n    ssp.add(path);\r\n    selectSignpostPaths_Update?.setValue(Array.from(ssp));\r\n    textInputAddSignpostPath_Update?.setValue(\"\");\r\n} }",
+                                  "name": "submit",
+                                  "type": "custom"
+                                }
+                              ],
+                              "name": "textInputAddSignpostPath_Update",
+                              "properties": {
+                                "defaultValue": "",
+                                "isDisabled": false,
+                                "isVisible": "${signpostEditMode?.value}",
+                                "label": "Add Paths",
+                                "placeholder": "/path"
+                              },
+                              "type": "textInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 8,
+                              "x": 0,
+                              "y": 0
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell27_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "selectSignpostPaths_Update",
+                              "properties": {
+                                "defaultValue": "",
+                                "isClearable": true,
+                                "isDisabled": "${!signpostEditMode?.value}",
+                                "isMultiselect": true,
+                                "isVisible": true,
+                                "label": "",
+                                "options": "${signpostPathOptions?.value}",
+                                "placeholder": "Signposted Paths"
+                              },
+                              "type": "select"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 12,
+                              "x": 0,
+                              "y": 7
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell22_copy1",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "callback": "${ () => {\r\n    const pathInput = textInputAddSignpostPath_Update?.value;\r\n    if (!pathInput || pathInput === \"\") { return; }\r\n    const path = `/${pathInput.toLowerCase().replaceAll(/(^\\/)|(\\/+$)/g, '')}`;\r\n    const spo = new Set(signpostPathOptions?.value);\r\n    spo.add(path);\r\n    signpostPathOptions.setValue(Array.from(spo));\r\n    const ssp = new Set(selectSignpostPaths_Update?.value);\r\n    ssp.add(path);\r\n    selectSignpostPaths_Update?.setValue(Array.from(ssp));\r\n    textInputAddSignpostPath_Update?.setValue(\"\");\r\n} }",
+                                  "name": "click",
+                                  "type": "custom"
+                                }
+                              ],
+                              "name": "buttonAddSignpostPath_Update",
+                              "properties": {
+                                "iconLeft": "plus",
+                                "iconRight": "",
+                                "isBorderless": true,
+                                "isDisabled": false,
+                                "isLoading": false,
+                                "isPrimary": true,
+                                "isVisible": "${signpostEditMode?.value}",
+                                "label": "",
+                                "level": "default"
+                              },
+                              "type": "button"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 1,
+                              "x": 8,
+                              "y": 3
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell30_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "componentName": "jsonSignpostTemplateVariables",
+                                  "name": "change",
+                                  "stateFunction": "setValue",
+                                  "type": "setComponentState",
+                                  "value": "${(() => {\r\n    const templateFields = connectionMetadata?.value?.stackFeatures?.signposting?.customResponseBodies?.[selectSignpostResponseTemplate?.value]?.templateFields;\r\n    fields = {}\r\n    for (field of templateFields) {\r\n        fields[field] = null;\r\n    }\r\n    return JSON.stringify(fields);\r\n})()}"
+                                }
+                              ],
+                              "name": "selectSignpostResponseTemplate_Update",
+                              "properties": {
+                                "defaultValue": "",
+                                "isClearable": false,
+                                "isDisabled": "${!signpostEditMode?.value}",
+                                "isMultiselect": "false",
+                                "isVisible": true,
+                                "label": "Response Template",
+                                "options": "${Object.keys(connectionMetadata?.value?.stackFeatures?.signposting?.customResponseBodies)}",
+                                "placeholder": "Select value"
+                              },
+                              "type": "select"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 12,
+                              "x": 0,
+                              "y": 22
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell34_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "jsonSignpostTemplateVariables_Update",
+                              "properties": {
+                                "defaultValue": "{}",
+                                "defaultViewMode": "gui",
+                                "isVisible": true,
+                                "label": "Template Variables",
+                                "readOnly": "${!signpostEditMode?.value}"
+                              },
+                              "type": "jsonInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 29,
+                              "width": 12,
+                              "x": 0,
+                              "y": 31
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell32_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "name": "click",
+                                  "type": "setStateVariableValue",
+                                  "value": "${{\r\n    id: textInputSignpostId?.value,\r\n    paths: selectSignpostPaths_Update?.value,\r\n    bypassHeaderValue: textInputSignpostBypassHeaderValue_Update?.value,\r\n    responseTemplate: selectSignpostResponseTemplate_Update?.value,\r\n    templateFields: Object.fromEntries(Object.entries(jsonSignpostTemplateVariables_Update?.value).filter(([key, value]) => value != null && value !== '')),\r\n    active: checkboxSignpostActive_Update?.isChecked[0],\r\n    env: connectionMetadata?.value?.env,\r\n}}",
+                                  "variableName": "updateSignpostOptions"
+                                },
+                                {
+                                  "name": "click",
+                                  "queryName": "updateSignpost",
+                                  "type": "triggerQuery"
+                                },
+                                {
+                                  "name": "click",
+                                  "sidePanelName": "sidePanelSignpost",
+                                  "type": "closeSidePanel"
+                                },
+                                {
+                                  "callback": "${ () => {\r\n    textInputAddSignpostPath_Update?.setValue(\"\");\r\n    selectSignpostPaths_Update?.setValue([]);\r\n    textInputSignpostBypassHeaderValue_Update?.setValue(\"\");\r\n    selectSignpostResponseTemplate_Update?.setValue();\r\n    jsonSignpostTemplateVariables_Update?.setValue(jsonSignpostTemplateVariables_Update?.defaultValue);\r\n} }",
+                                  "name": "click",
+                                  "type": "custom"
+                                }
+                              ],
+                              "name": "buttonUpdateSignpost",
+                              "properties": {
+                                "iconLeft": "",
+                                "iconRight": "",
+                                "isBorderless": false,
+                                "isDisabled": "${!(\r\n    signpostEditMode?.value\r\n    && selectSignpostPaths_Update?.value?.length > 0\r\n    && textInputSignpostBypassHeaderValue_Update?.value?.length > 0\r\n    && selectSignpostResponseTemplate_Update?.value?.length > 0\r\n    && jsonSignpostTemplateVariables_Update?.value\r\n)}",
+                                "isLoading": "${listSignposts?.isLoading || listActiveSignposts.isLoading || invokeSignpostLambda?.isLoading}",
+                                "isPrimary": true,
+                                "isVisible": true,
+                                "label": "Update Signpost",
+                                "level": "success"
+                              },
+                              "type": "button"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 6,
+                              "x": 6,
+                              "y": 66
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell35_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "textInputSignpostBypassHeaderValue_Update",
+                              "properties": {
+                                "defaultValue": "",
+                                "isDisabled": "${!signpostEditMode?.value}",
+                                "isVisible": true,
+                                "label": "Bypass Header Value",
+                                "placeholder": ""
+                              },
+                              "type": "textInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 12,
+                              "x": 0,
+                              "y": 13
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell37_copy",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "checkboxSignpostActive_Update",
+                              "properties": {
+                                "defaultIsChecked": "${new Array(self.options ? self.options.length : 0).fill(true)}",
+                                "isDisabled": "${!signpostEditMode?.value}",
+                                "isMultiline": false,
+                                "isVisible": true,
+                                "label": "",
+                                "options": "${[\n    {\n        \"label\": \"Active\",\n        \"value\": \"active\"\n    }\n]}"
+                              },
+                              "type": "checkbox"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 4,
+                              "x": 0,
+                              "y": 61
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell38",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [
+                                {
+                                  "name": "click",
+                                  "type": "setStateVariableValue",
+                                  "value": "${true}",
+                                  "variableName": "signpostEditMode"
+                                }
+                              ],
+                              "name": "buttonSignpostEdit",
+                              "properties": {
+                                "iconLeft": "",
+                                "iconRight": "",
+                                "isBorderless": false,
+                                "isDisabled": "${signpostEditMode?.value}",
+                                "isLoading": false,
+                                "isPrimary": true,
+                                "isVisible": true,
+                                "label": "Enable Editing",
+                                "level": "default"
+                              },
+                              "type": "button"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 4,
+                              "width": 6,
+                              "x": 0,
+                              "y": 66
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell39",
+                        "properties": {
+                          "children": [],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 3,
+                              "width": 4,
+                              "x": 0,
+                              "y": 78
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      },
+                      {
+                        "events": [],
+                        "name": "gridCell40",
+                        "properties": {
+                          "children": [
+                            {
+                              "events": [],
+                              "name": "textInputSignpostId",
+                              "properties": {
+                                "defaultValue": "",
+                                "isDisabled": true,
+                                "isVisible": false,
+                                "label": "",
+                                "placeholder": ""
+                              },
+                              "type": "textInput"
+                            }
+                          ],
+                          "isVisible": "true",
+                          "layout": {
+                            "default": {
+                              "height": 7,
+                              "width": 4,
+                              "x": 0,
+                              "y": 71
+                            }
+                          }
+                        },
+                        "type": "gridCell"
+                      }
+                    ]
+                  },
+                  "type": "grid"
+                }
+              ],
+              "hideCloseButton": false,
+              "title": "Signpost Details",
+              "width": "40%"
+            },
+            "type": "sidePanel"
+          }
+        ]
+      },
+      "type": "grid"
+    }
+  ],
+  "description": "Demo App for Datadog Summit 2026",
+  "favorite": false,
+  "inputSchema": {
+    "parameters": []
+  },
+  "name": "Infra Control Panel Demo",
+  "protectionLevel": "direct_publish",
+  "rootInstanceName": "grid0",
+  "selfService": false,
+  "tags": [],
+  "connectionGroups": [
+    {
+      "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+      "tags": [
+        "env:${connectionMetadata?.value?.env}"
+      ]
+    },
+    {
+      "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+      "tags": [
+        "env:${connectionMetadata?.value?.env}"
+      ]
+    },
+    {
+      "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+      "tags": [
+        "env:${connectionMetadata?.value?.env}"
+      ]
+    },
+    {
+      "id": "b104d1da-9d40-4ec2-9600-5b4deabdc202",
+      "tags": [
+        "env:${connectionMetadata?.value?.env}"
+      ]
+    }
+  ],
+  "runAsUserUuid": "40509470-5e28-11ec-a515-da7ad0900005"
+}
