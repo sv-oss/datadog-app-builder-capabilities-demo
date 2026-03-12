@@ -27,22 +27,22 @@ If you want a fully public version, the main path is to swap internal constructs
 
 ```text
 src/
-	app/
-		signposting/
-			handler.ts                    # Lambda that updates WAF rule-group rules
-			response-bodies/
-				signposting.html            # Custom WAF response body template
-		static-pages/
-			index.html                    # Demo frontend
-			nothing-here.html             # 404 fallback page
-	infra/
-		main.ts                         # CDK app entrypoint, stack instances + flags
-		stack.ts                        # Main infrastructure definition
+  app/
+    signposting/
+      handler.ts                    # Lambda that updates WAF rule-group rules
+      response-bodies/
+        signposting.html            # Custom WAF response body template
+    static-pages/
+      index.html                    # Demo frontend
+      nothing-here.html             # 404 fallback page
+  infra/
+    main.ts                         # CDK app entrypoint, stack instances + flags
+    stack.ts                        # Main infrastructure definition
   dd-app/
     infra-control-panel-demo.json   # Datadog App Builder app definition
 
 test/
-	infra/main.test.ts             # Snapshot test for synthesized template
+  infra/main.test.ts                # Snapshot test for synthesized template
 ```
 
 ## Stack behavior at a glance
