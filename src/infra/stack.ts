@@ -1,6 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { DatadogFirehose, DatadogWorkflowConnection, VersionedStack, VersionedStackProps } from '@service-victoria/platform-cdk';
+import {
+  DatadogFirehose,
+  DatadogWorkflowConnection,
+  VersionedStack,
+  VersionedStackProps,
+} from '@service-victoria/platform-cdk';
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 
@@ -61,9 +66,18 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
     if (props.enableSearchIndex ?? true) {
       this.createSearchIndexResources(ddConnection, ddFirehose, props.searchIndexes);
     }
+
     if (props.enableRefundProcessor ?? false) {
-      ddConnection.addStackFeature('refundProcessor', {});
+      const refundBucket = new cdk.aws_s3.Bucket(this, 'RefundBucket', {
+        autoDeleteObjects: true,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+      ddConnection.addStackFeature('refundProcessor', {
+        refundBucketName: refundBucket.bucketName,
+      });
+      refundBucket.grantWrite(ddConnection);
     }
+
     if (props.enableIpAllowlist ?? false) {
       ddConnection.addStackFeature('ipAllowlist', {});
     }
@@ -114,7 +128,8 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
     });
 
     if (props.enableSignposts ?? true) {
-      // Minify the signposting HTML using a local bundling step with html-minifier-next to avoid exceeding 4KB limit for WAF custom response bodies.
+      // Minify the signposting HTML using a local bundling step with
+      // html-minifier-next to avoid exceeding 4KB limit for WAF custom response bodies.
       const signpostSourcePath = 'src/app/signposting/response-bodies';
       const signpostAsset = new cdk.AssetStaging(this, 'SignpostAsset', {
         sourcePath: signpostSourcePath,
@@ -124,7 +139,10 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
             tryBundle(outputDir: string, _options: cdk.BundlingOptions): boolean {
               console.log(outputDir);
               // Just copy the file to the output directory since we don't actually need to bundle it
-              spawnSync('npx', ['-y', 'html-minifier-next', '--preset', 'comprehensive', '-I', signpostSourcePath, '-O', outputDir]);
+              spawnSync(
+                'npx',
+                ['-y', 'html-minifier-next', '--preset', 'comprehensive', '-I', signpostSourcePath, '-O', outputDir],
+              );
               return true;
             },
           },
