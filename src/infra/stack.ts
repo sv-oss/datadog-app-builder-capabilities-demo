@@ -1,15 +1,10 @@
-import { spawnSync } from 'child_process';
-import { readFileSync } from 'fs';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { DatadogFirehose, DatadogWorkflowConnection, VersionedStack, VersionedStackProps } from '@service-victoria/platform-cdk';
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 
 export interface DatadogIcpDemoAppStackProps extends VersionedStackProps {
-  /**
-   * The hosted zone to use for the stack, used for features that require DNS configuration. This is passed in from the main app to ensure the same hosted zone is used across stacks.
-   */
-  readonly hostedZone: cdk.aws_route53.IHostedZone;
-
   /**
    * Whether to enable the search index bulk reindex functionality.
    * @default true
@@ -23,10 +18,22 @@ export interface DatadogIcpDemoAppStackProps extends VersionedStackProps {
   readonly searchIndexes?: Record<string, SearchIndex>;
 
   /**
-   * Whether to enable the test print feature.
+   * Whether to enable the signposting feature.
+   * @default true
+   */
+  readonly enableSignposts?: boolean;
+
+  /**
+   * Whether to enable the IP allowlist feature.
    * @default false
    */
-  readonly enableTestPrinter?: boolean;
+  readonly enableIpAllowlist?: boolean;
+
+  /**
+   * Whether to enable the bulk refunds feature.
+   * @default false
+   */
+  readonly enableRefundProcessor?: boolean;
 }
 
 export interface SearchIndex {
@@ -54,8 +61,11 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
     if (props.enableSearchIndex ?? true) {
       this.createSearchIndexResources(ddConnection, ddFirehose, props.searchIndexes);
     }
-    if (props.enableTestPrinter ?? false) {
-      ddConnection.addStackFeature('testPrint', {});
+    if (props.enableRefundProcessor ?? false) {
+      ddConnection.addStackFeature('refundProcessor', {});
+    }
+    if (props.enableIpAllowlist ?? false) {
+      ddConnection.addStackFeature('ipAllowlist', {});
     }
 
     const websiteBucket = new cdk.aws_s3.Bucket(this, 'WebsiteBucket', {
@@ -63,40 +73,7 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
       autoDeleteObjects: true,
     });
 
-    // Minify the signposting HTML using a local bundling step with html-minifier-next to avoid exceeding 4KB limit for WAF custom response bodies.
-    const signpostAsset = new cdk.AssetStaging(this, 'SignpostAsset', {
-      sourcePath: 'src/app/signposting',
-      bundling: {
-        image: cdk.DockerImage.fromRegistry('node:24-alpine'),
-        local: {
-          tryBundle(outputDir: string, _options: cdk.BundlingOptions): boolean {
-            console.log(outputDir);
-            // Just copy the file to the output directory since we don't actually need to bundle it
-            spawnSync('npx', ['-y', 'html-minifier-next', '--preset', 'comprehensive', '-I', 'src/app/signposting', '-O', outputDir]);
-            return true;
-          },
-        },
-      },
-    });
-
-    const signpostRuleGroup = new cdk.aws_wafv2.CfnRuleGroup(this, 'SignpostRuleGroup', {
-      description: 'Rule group to block requests to signposted paths',
-      capacity: 120, // This allows for 20 rules in the group
-      scope: 'CLOUDFRONT',
-      visibilityConfig: {
-        cloudWatchMetricsEnabled: false,
-        sampledRequestsEnabled: false,
-        metricName: 'SignpostRuleGroup',
-      },
-      name: `${this.stackName}-SignpostRuleGroup`,
-      customResponseBodies: {
-        signpost: {
-          content: readFileSync(`${signpostAsset.absoluteStagedPath}/signposting.html`, 'utf8'),
-          contentType: 'TEXT_HTML',
-        },
-      },
-    });
-
+    const webAclRules: cdk.aws_wafv2.CfnWebACL.RuleProperty[] = [];
     const webAcl = new cdk.aws_wafv2.CfnWebACL(this, 'WebAcl', {
       defaultAction: { allow: {} },
       scope: 'CLOUDFRONT',
@@ -106,27 +83,22 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
         metricName: `${this.stackName}-WebAcl`,
       },
       name: `${this.stackName}-WebAcl`,
-      rules: [{
-        name: 'SignpostRules',
-        overrideAction: { none: {} },
-        visibilityConfig: {
-          cloudWatchMetricsEnabled: false,
-          sampledRequestsEnabled: false,
-          metricName: 'SignpostRules',
-        },
-        statement: {
-          ruleGroupReferenceStatement: {
-            arn: signpostRuleGroup.attrArn,
-          },
-        },
-        priority: 0,
-      }],
+      rules: cdk.Lazy.any({ produce: () => webAclRules }),
     });
 
     const distribution = new cdk.aws_cloudfront.Distribution(this, 'FrontendDistribution', {
-      defaultBehavior: { origin: cdk.aws_cloudfront_origins.S3BucketOrigin.withOriginAccessControl(websiteBucket) },
+      defaultBehavior: {
+        origin: cdk.aws_cloudfront_origins.S3BucketOrigin.withOriginAccessControl(websiteBucket, {
+          originAccessLevels: [cdk.aws_cloudfront.AccessLevel.LIST, cdk.aws_cloudfront.AccessLevel.READ],
+        }),
+      },
       defaultRootObject: 'index.html',
       webAclId: webAcl.attrArn,
+      errorResponses: [{
+        httpStatus: 404,
+        responseHttpStatus: 200,
+        responsePagePath: '/nothing-here.html',
+      }],
     });
 
     new cdk.aws_s3_deployment.BucketDeployment(this, 'DeployWebsite', {
@@ -140,6 +112,91 @@ export class DatadogIcpDemoAppStack extends VersionedStack {
     new cdk.CfnOutput(this, 'DistributionDomainName', {
       value: distribution.distributionDomainName,
     });
+
+    if (props.enableSignposts ?? true) {
+      // Minify the signposting HTML using a local bundling step with html-minifier-next to avoid exceeding 4KB limit for WAF custom response bodies.
+      const signpostSourcePath = 'src/app/signposting/response-bodies';
+      const signpostAsset = new cdk.AssetStaging(this, 'SignpostAsset', {
+        sourcePath: signpostSourcePath,
+        bundling: {
+          image: cdk.DockerImage.fromRegistry('node:24-alpine'),
+          local: {
+            tryBundle(outputDir: string, _options: cdk.BundlingOptions): boolean {
+              console.log(outputDir);
+              // Just copy the file to the output directory since we don't actually need to bundle it
+              spawnSync('npx', ['-y', 'html-minifier-next', '--preset', 'comprehensive', '-I', signpostSourcePath, '-O', outputDir]);
+              return true;
+            },
+          },
+        },
+      });
+
+      const signpostRuleGroup = new cdk.aws_wafv2.CfnRuleGroup(this, 'SignpostRuleGroup', {
+        description: 'Rule group to block requests to signposted paths',
+        capacity: 120, // This allows for ~5 rules in the group
+        scope: 'CLOUDFRONT',
+        visibilityConfig: {
+          cloudWatchMetricsEnabled: true,
+          sampledRequestsEnabled: false,
+          metricName: 'SignpostRuleGroup',
+        },
+        name: `${this.stackName}-SignpostRuleGroup`,
+        customResponseBodies: {
+          signpost: {
+            content: readFileSync(`${signpostAsset.absoluteStagedPath}/signposting.html`, 'utf8'),
+            contentType: 'TEXT_HTML',
+          },
+        },
+      });
+      const bypassHeaderName = 'x-signpost-bypass';
+
+      webAclRules.push({
+        name: 'SignpostRules',
+        overrideAction: { none: {} },
+        visibilityConfig: {
+          cloudWatchMetricsEnabled: true,
+          sampledRequestsEnabled: false,
+          metricName: 'SignpostRules',
+        },
+        statement: {
+          ruleGroupReferenceStatement: {
+            arn: signpostRuleGroup.attrArn,
+          },
+        },
+        priority: 0,
+      });
+
+      const signpostLambda = new cdk.aws_lambda_nodejs.NodejsFunction(this, 'SignpostLambda', {
+        runtime: cdk.aws_lambda.Runtime.NODEJS_24_X,
+        handler: 'index.handler',
+        entry: 'src/app/signposting/handler.ts',
+        environment: {
+          RULE_GROUP_ARN: signpostRuleGroup.attrArn,
+          BYPASS_HEADER_NAME: bypassHeaderName,
+        },
+      });
+
+      signpostLambda.addToRolePolicy(new cdk.aws_iam.PolicyStatement({
+        actions: ['wafv2:GetRuleGroup', 'wafv2:UpdateRuleGroup'],
+        resources: [signpostRuleGroup.attrArn],
+      }));
+
+      ddConnection.addStackFeature('signposting', {
+        distributionDomainName: distribution.distributionDomainName,
+        signpostLambdaArn: signpostLambda.functionArn,
+        bypassHeaderName: bypassHeaderName,
+        customResponseBodies: {
+          signpost: {
+            templateFields: [
+              'maintenance-title',
+              'maintenance-message',
+              'maintenance-end-timestamp',
+            ],
+          },
+        },
+      });
+      signpostLambda.grantInvoke(ddConnection);
+    }
   }
 
   private createSearchIndexResources(

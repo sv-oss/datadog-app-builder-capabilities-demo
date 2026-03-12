@@ -89,6 +89,10 @@
       "type": "build"
     },
     {
+      "name": "@aws-sdk/client-wafv2",
+      "type": "runtime"
+    },
+    {
       "name": "@service-victoria/platform-cdk",
       "version": "^2",
       "type": "runtime"

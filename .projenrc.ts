@@ -9,5 +9,8 @@ const project = new SvAwsCdkTypeScriptAppBase({
     '@service-victoria/projen-templates',
     'html-minifier-next',
   ],
+  deps: [
+    '@aws-sdk/client-wafv2',
+  ],
 });
 project.synth();

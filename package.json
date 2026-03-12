@@ -51,6 +51,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@aws-sdk/client-wafv2": "^3.995.0",
     "@service-victoria/platform-cdk": "^2",
     "aws-cdk-lib": "^2.236.0",
     "constructs": "^10.0.5"

@@ -114,7 +114,7 @@
     // Parse server-timing header for end timestamp
     function setMaintenanceEndTime() {
       try {
-        const endTimestamp = getServerTimingDesc('maintenance-end');
+        const endTimestamp = getServerTimingDesc('maintenance-end-timestamp');
         const ts = Number.parseInt(endTimestamp, 10);
         if (!Number.isNaN(ts)) {
           const date = new Date(ts * 1000);
@@ -124,9 +124,9 @@
             '</span>';
           return;
         }
-        console.warn('No server-timing header found for maintenance end time');
+        console.warn('No server-timing header found for maintenance end timestamp');
       } catch (e) {
-        console.error('Could not parse server-timing header for maintenance end time:', e);
+        console.error('Could not parse server-timing header for maintenance end timestamp:', e);
       }
     }
 

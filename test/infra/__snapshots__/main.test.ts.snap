@@ -1096,6 +1096,30 @@ exports[`Snapshot 1`] = `
               "Ref": "BulkReindexStateMachine8F9FC874",
             },
           },
+          "signposting": {
+            "bypassHeaderName": "x-signpost-bypass",
+            "customResponseBodies": {
+              "signpost": {
+                "templateFields": [
+                  "maintenance-title",
+                  "maintenance-message",
+                  "maintenance-end-timestamp",
+                ],
+              },
+            },
+            "distributionDomainName": {
+              "Fn::GetAtt": [
+                "FrontendDistributionE6EAF405",
+                "DomainName",
+              ],
+            },
+            "signpostLambdaArn": {
+              "Fn::GetAtt": [
+                "SignpostLambdaE287E7A8",
+                "Arn",
+              ],
+            },
+          },
         },
       },
       "Type": "Custom::DatadogWorkflowConnection",
@@ -1187,6 +1211,32 @@ exports[`Snapshot 1`] = `
                 "Ref": "BulkReindexStateMachine8F9FC874",
               },
             },
+            {
+              "Action": "lambda:InvokeFunction",
+              "Effect": "Allow",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "SignpostLambdaE287E7A8",
+                    "Arn",
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "SignpostLambdaE287E7A8",
+                          "Arn",
+                        ],
+                      },
+                      ":*",
+                    ],
+                  ],
+                },
+              ],
+            },
           ],
           "Version": "2012-10-17",
         },
@@ -1235,7 +1285,7 @@ exports[`Snapshot 1`] = `
           },
         ],
         "SourceObjectKeys": [
-          "760fac0f4beac4c413ebc2c2a7426e0def6ae90329a76518bb4d16620ade4a16.zip",
+          "fa46605175402e13214b2fe2b4542fb98bd3de6ef3df5e626251f756e8cb91bf.zip",
         ],
         "WaitForDistributionInvalidation": false,
       },
@@ -1245,6 +1295,13 @@ exports[`Snapshot 1`] = `
     "FrontendDistributionE6EAF405": {
       "Properties": {
         "DistributionConfig": {
+          "CustomErrorResponses": [
+            {
+              "ErrorCode": 404,
+              "ResponseCode": 200,
+              "ResponsePagePath": "/nothing-here.html",
+            },
+          ],
           "DefaultCacheBehavior": {
             "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
             "Compress": true,
@@ -1306,12 +1363,126 @@ exports[`Snapshot 1`] = `
       },
       "Type": "AWS::CloudFront::OriginAccessControl",
     },
+    "SignpostLambdaE287E7A8": {
+      "DependsOn": [
+        "SignpostLambdaServiceRoleDefaultPolicy3E0F4670",
+        "SignpostLambdaServiceRoleE41BA0C7",
+      ],
+      "Properties": {
+        "Code": {
+          "S3Bucket": {
+            "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
+          },
+          "S3Key": "a1710c3c869607daa278c4b3a910fe58883c7b3dd4b69e9508fe5e78c2b61be7.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "BYPASS_HEADER_NAME": "x-signpost-bypass",
+            "RULE_GROUP_ARN": {
+              "Fn::GetAtt": [
+                "SignpostRuleGroup",
+                "Arn",
+              ],
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "SignpostLambdaServiceRoleE41BA0C7",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs24.x",
+        "Tags": [
+          {
+            "Key": "env",
+            "Value": "sandbox",
+          },
+          {
+            "Key": "service",
+            "Value": "datadog-icp-demo-app",
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "SignpostLambdaServiceRoleDefaultPolicy3E0F4670": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "wafv2:GetRuleGroup",
+                "wafv2:UpdateRuleGroup",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "SignpostRuleGroup",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "SignpostLambdaServiceRoleDefaultPolicy3E0F4670",
+        "Roles": [
+          {
+            "Ref": "SignpostLambdaServiceRoleE41BA0C7",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "SignpostLambdaServiceRoleE41BA0C7": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+        "Tags": [
+          {
+            "Key": "env",
+            "Value": "sandbox",
+          },
+          {
+            "Key": "service",
+            "Value": "datadog-icp-demo-app",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
     "SignpostRuleGroup": {
       "Properties": {
         "Capacity": 120,
         "CustomResponseBodies": {
           "signpost": {
-            "Content": "<!doctype html><html lang=en><meta charset=UTF-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Certs Vic Maintenance</title><link rel=stylesheet href="https://fonts.googleapis.com/css?family=Roboto:400,700&display=swap"><style>body{color:#222;background:#f7f8fa;flex-direction:column;min-height:100vh;margin:0;font-family:Roboto,Arial,sans-serif;display:flex}.container{text-align:center;background:#fff;border-radius:8px;max-width:480px;margin:auto;padding:2.5rem 2rem;box-shadow:0 2px 8px #00000012}h1{color:#0052a5;margin-bottom:1rem;font-size:2.2rem}.icon{color:#ffd600;margin-bottom:1rem;font-size:3rem}.message{color:#333;margin-bottom:1.5rem;font-size:1.15rem}.time{color:#0052a5;margin-bottom:1rem;font-size:1.1rem;font-weight:700}footer{color:#fff;text-align:center;background:#222;margin-top:auto;padding:1.2rem 1rem 1rem;font-size:.95rem}</style><div class=container role=alert aria-live=polite><div class=icon aria-hidden=true>🛠️</div><h1 id=title>Scheduled Maintenance</h1><div class=message><span id=maintenance-message>Certs Vic is currently undergoing scheduled maintenance.</span><br><span id=end-time-message>We'll be back online shortly.</span></div></div><footer><div><a href=# style=color:#ffd600;text-decoration:none>Accessibility</a> | <a href=# style=color:#ffd600;text-decoration:none>Privacy & Security</a> | <a href=# style=color:#ffd600;text-decoration:none>Terms of Use</a></div><div style=margin-top:1rem>This is not a real website. It is a static page created for demonstration purposes only.</div></footer><script>function getServerTimingDesc(e){try{if(window.performance&&performance.getEntriesByType){let n=performance.getEntriesByType("navigation");if(n.length>0){let t=n[0].serverTiming;if(t&&t.length>0)for(let n of t)if(n.name===e)return n.description}}console.warn(\`No server-timing header found for \${e}\`)}catch(n){throw console.error(\`Error while fetching server-timing header for \${e}:\`,n),n}}function setTitle(){const e=getServerTimingDesc("maintenance-title");e&&(document.getElementById("title").textContent=e)}function setMaintenanceMessage(){const e=getServerTimingDesc("maintenance-message");e&&(document.getElementById("maintenance-message").textContent=e)}function setMaintenanceEndTime(){try{const e=getServerTimingDesc("maintenance-end"),n=Number.parseInt(e,10);if(!Number.isNaN(n)){const e=new Date(1e3*n);return void(document.getElementById("end-time-message").innerHTML='Expected maintenance end: <span class="time">'+e.toLocaleString(void 0,{dateStyle:"full",timeStyle:"short"})+"</span>")}console.warn("No server-timing header found for maintenance end time")}catch(e){console.error("Could not parse server-timing header for maintenance end time:",e)}}setTitle(),setMaintenanceMessage(),setMaintenanceEndTime()</script>",
+            "Content": "<!doctype html><html lang=en><meta charset=UTF-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Certs Vic Maintenance</title><link rel=stylesheet href="https://fonts.googleapis.com/css?family=Roboto:400,700&display=swap"><style>body{color:#222;background:#f7f8fa;flex-direction:column;min-height:100vh;margin:0;font-family:Roboto,Arial,sans-serif;display:flex}.container{text-align:center;background:#fff;border-radius:8px;max-width:480px;margin:auto;padding:2.5rem 2rem;box-shadow:0 2px 8px #00000012}h1{color:#0052a5;margin-bottom:1rem;font-size:2.2rem}.icon{color:#ffd600;margin-bottom:1rem;font-size:3rem}.message{color:#333;margin-bottom:1.5rem;font-size:1.15rem}.time{color:#0052a5;margin-bottom:1rem;font-size:1.1rem;font-weight:700}footer{color:#fff;text-align:center;background:#222;margin-top:auto;padding:1.2rem 1rem 1rem;font-size:.95rem}</style><div class=container role=alert aria-live=polite><div class=icon aria-hidden=true>🛠️</div><h1 id=title>Scheduled Maintenance</h1><div class=message><span id=maintenance-message>Certs Vic is currently undergoing scheduled maintenance.</span><br><span id=end-time-message>We'll be back online shortly.</span></div></div><footer><div><a href=# style=color:#ffd600;text-decoration:none>Accessibility</a> | <a href=# style=color:#ffd600;text-decoration:none>Privacy & Security</a> | <a href=# style=color:#ffd600;text-decoration:none>Terms of Use</a></div><div style=margin-top:1rem>This is not a real website. It is a static page created for demonstration purposes only.</div></footer><script>function getServerTimingDesc(e){try{if(window.performance&&performance.getEntriesByType){let n=performance.getEntriesByType("navigation");if(n.length>0){let t=n[0].serverTiming;if(t&&t.length>0)for(let n of t)if(n.name===e)return n.description}}console.warn(\`No server-timing header found for \${e}\`)}catch(n){throw console.error(\`Error while fetching server-timing header for \${e}:\`,n),n}}function setTitle(){const e=getServerTimingDesc("maintenance-title");e&&(document.getElementById("title").textContent=e)}function setMaintenanceMessage(){const e=getServerTimingDesc("maintenance-message");e&&(document.getElementById("maintenance-message").textContent=e)}function setMaintenanceEndTime(){try{const e=getServerTimingDesc("maintenance-end-timestamp"),n=Number.parseInt(e,10);if(!Number.isNaN(n)){const e=new Date(1e3*n);return void(document.getElementById("end-time-message").innerHTML='Expected maintenance end: <span class="time">'+e.toLocaleString(void 0,{dateStyle:"full",timeStyle:"short"})+"</span>")}console.warn("No server-timing header found for maintenance end timestamp")}catch(e){console.error("Could not parse server-timing header for maintenance end timestamp:",e)}}setTitle(),setMaintenanceMessage(),setMaintenanceEndTime()</script>",
             "ContentType": "TEXT_HTML",
           },
         },
@@ -1329,7 +1500,7 @@ exports[`Snapshot 1`] = `
           },
         ],
         "VisibilityConfig": {
-          "CloudWatchMetricsEnabled": false,
+          "CloudWatchMetricsEnabled": true,
           "MetricName": "SignpostRuleGroup",
           "SampledRequestsEnabled": false,
         },
@@ -1360,7 +1531,7 @@ exports[`Snapshot 1`] = `
               },
             },
             "VisibilityConfig": {
-              "CloudWatchMetricsEnabled": false,
+              "CloudWatchMetricsEnabled": true,
               "MetricName": "SignpostRules",
               "SampledRequestsEnabled": false,
             },
@@ -1476,7 +1647,10 @@ exports[`Snapshot 1`] = `
               ],
             },
             {
-              "Action": "s3:GetObject",
+              "Action": [
+                "s3:ListBucket",
+                "s3:GetObject",
+              ],
               "Condition": {
                 "StringEquals": {
                   "AWS:SourceArn": {
@@ -1504,20 +1678,28 @@ exports[`Snapshot 1`] = `
               "Principal": {
                 "Service": "cloudfront.amazonaws.com",
               },
-              "Resource": {
-                "Fn::Join": [
-                  "",
-                  [
-                    {
-                      "Fn::GetAtt": [
-                        "WebsiteBucket75C24D94",
-                        "Arn",
-                      ],
-                    },
-                    "/*",
+              "Resource": [
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "WebsiteBucket75C24D94",
+                          "Arn",
+                        ],
+                      },
+                      "/*",
+                    ],
                   ],
-                ],
-              },
+                },
+                {
+                  "Fn::GetAtt": [
+                    "WebsiteBucket75C24D94",
+                    "Arn",
+                  ],
+                },
+              ],
             },
           ],
           "Version": "2012-10-17",
